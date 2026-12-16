@@ -12,6 +12,14 @@ A live, animated map of ships near a harbour. Pick a port, tap a ship, and see i
 
 It is a static website with no backend and no API key.
 
+## New in this version
+
+- **Day / night by port** – the map theme follows the real sun at the selected harbour (Los Angeles at noon is day, Mangaluru at 1 AM is night). Dusk and dawn get a warm look. The header shows local time; the *Theme* button cycles Auto, Day, Night.
+- **3D ships** – low-poly tankers, container ships, ferries, tugs, fishing boats and yachts with lighting, shadows and wakes, drawn with three.js over the map. The *3D* button switches back to flat icons. Browsers without WebGL fall back automatically; add `?2d` to the URL to force flat icons.
+- **Live weather** – temperature, wind and wave height at the port from Open-Meteo. The animated waves drift with the real wind and grow with wave height.
+- **Follow ship** – select a ship and press *Follow this ship* to keep it centred. Dragging the map stops following.
+- **Time travel** – add `?time=2026-12-16T20:00:00Z` to preview any moment, handy for checking day vs night.
+
 ## Data
 - Ships: [Open Waters AIS](https://openwaters.io/ais/), `wss://ais.openwaters.io/v1/stream` (anonymous: 100 sq. degrees, 2 streams, 20 messages a second per address)
 - Map: OpenStreetMap (darkened in the page) and OpenSeaMap tiles. OpenStreetMap's free tile server is meant for light use; for heavy traffic use a tile provider with a key or host your own

@@ -24,8 +24,14 @@
       <select id="harbour"></select>
       <button id="here" title="Watch the area at the centre of the map">Watch this area</button>
       <button id="demoBtn" aria-pressed="false">Demo</button>
+      <button id="view3d" aria-pressed="false" title="Switch between 3D and flat ships">3D</button>
+      <button id="themeBtn" title="Day or night look: automatic follows the sun at the port">Theme: Auto</button>
     </div>
-    <span id="pill" class="pill connecting"><i></i><span>Connecting</span></span>
+    <div class="status">
+      <span id="pill" class="pill connecting"><i></i><span>Connecting</span></span>
+      <span id="when" class="info"></span>
+      <span id="wx" class="info" hidden></span>
+    </div>
   </header>
 
   <aside id="panel" class="glass">
@@ -35,12 +41,15 @@
     <div id="detail"></div>
     <div id="list" class="list"></div>
     <p id="empty" class="empty" hidden></p>
-    <footer>AIS via <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters</a> · Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, <a href="https://www.openseamap.org" target="_blank" rel="noopener">OpenSeaMap</a>. Not for navigation.</footer>
+    <footer>AIS via <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters</a> · Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, <a href="https://www.openseamap.org" target="_blank" rel="noopener">OpenSeaMap</a>, weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. Not for navigation.</footer>
   </aside>
 
+  <div id="tint"></div>
   <div id="notice" class="glass notice" hidden></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="ships3d.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

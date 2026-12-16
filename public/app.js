@@ -14,6 +14,11 @@ const HARBOURS = [
     ["newyork","New York",40.67,-74.04],["losangeles","Los Angeles",33.72,-118.27],["sydney","Sydney",-33.85,151.25]]]
 ].map(([g, l]) => [g, l.map(([id, name, lat, lon]) => ({ id, name, lat, lon }))]);
 const ALL = HARBOURS.flatMap(g => g[1]);
+const TZ = { mangaluru: "Asia/Kolkata", mumbai: "Asia/Kolkata", kochi: "Asia/Kolkata", chennai: "Asia/Kolkata", visakhapatnam: "Asia/Kolkata", tuticorin: "Asia/Kolkata", mundra: "Asia/Kolkata",
+  kandla: "Asia/Kolkata", mormugao: "Asia/Kolkata", paradip: "Asia/Kolkata", colombo: "Asia/Colombo", dubai: "Asia/Dubai", singapore: "Asia/Singapore", rotterdam: "Europe/Amsterdam",
+  antwerp: "Europe/Brussels", hamburg: "Europe/Berlin", oslo: "Europe/Oslo", bergen: "Europe/Oslo", helsinki: "Europe/Helsinki", newyork: "America/New_York",
+  losangeles: "America/Los_Angeles", sydney: "Australia/Sydney" };
+ALL.forEach(h => h.tz = TZ[h.id]);
 
 const CAT = {
   tanker:   { label: "Tankers",   color: "#ff8f3d", kind: "Tanker" },
@@ -63,6 +68,24 @@ function move(p, bearing, meters) {
   return [p[0] + meters * Math.cos(b) / 111320, p[1] + meters * Math.sin(b) / (111320 * Math.cos(rad(p[0])))];
 }
 const ago = s => s < 60 ? Math.max(0, Math.round(s)) + " s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
+const params = new URLSearchParams(location.search);
+const clockOff = params.get("time") ? (Date.parse(params.get("time")) - Date.now()) || 0 : 0; // ?time=2026-12-16T20:00:00Z shows another moment
+const nowT = () => Date.now() + clockOff;
+function sunPos(lat, lon, ms) { // where the sun is for a place and moment: altitude above the horizon and compass bearing, in degrees
+  const R = Math.PI / 180, d = ms / 86400000 - 10957.5;
+  const g = (357.529 + 0.98560028 * d) % 360, q = (280.459 + 0.98564736 * d) % 360;
+  const L = q + 1.915 * Math.sin(g * R) + 0.02 * Math.sin(2 * g * R), e = 23.439 - 0.00000036 * d;
+  const ra = Math.atan2(Math.cos(e * R) * Math.sin(L * R), Math.cos(L * R)), dec = Math.asin(Math.sin(e * R) * Math.sin(L * R));
+  const H = (((280.46061837 + 360.98564736629 * d) % 360) + lon) * R - ra, phi = lat * R;
+  const alt = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H));
+  const az = Math.atan2(-Math.sin(H), Math.tan(dec) * Math.cos(phi) - Math.sin(phi) * Math.cos(H));
+  return { alt: alt / R, az: (az / R + 360) % 360 };
+}
+function localClock(h, ms) {
+  try { if (h.tz) return new Intl.DateTimeFormat("en-GB", { timeZone: h.tz, hour: "2-digit", minute: "2-digit", hour12: false }).format(ms); } catch (e) { /* fall through */ }
+  const t = new Date(ms + Math.round(h.lon / 15) * 3600000);
+  return String(t.getUTCHours()).padStart(2, "0") + ":" + String(t.getUTCMinutes()).padStart(2, "0");
+}
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /* ---------- ship drawings (bow points up) ---------- */
@@ -122,6 +145,7 @@ const map = L.map("map", { zoomControl: false, zoomSnap: .5, attributionControl:
 L.control.zoom({ position: "bottomleft" }).addTo(map);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, className: "base-tiles" }).addTo(map);
 L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", { maxZoom: 18, opacity: .85 }).addTo(map);
+let curK = 1, theme = "night";
 const trailLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 let R = null; // route drawing for the selected ship
@@ -150,18 +174,25 @@ const WaterLayer = L.GridLayer.extend({
 });
 map.createPane("waves"); map.getPane("waves").style.zIndex = 250; map.getPane("waves").style.pointerEvents = "none";
 new WaterLayer({ pane: "waves", tileSize: 256, maxZoom: 18, keepBuffer: 1 }).on("tileunload", e => waterTiles.delete(e.tile)).addTo(map);
+const WAVE = { c: [150, 215, 255], crest: .17, base: .03 };
+const WAVE_PALETTE = { day: { c: [255, 255, 255], crest: .42, base: .05 }, dusk: { c: [255, 205, 170], crest: .26, base: .04 }, night: { c: [150, 215, 255], crest: .17, base: .03 } };
+const SEA = { vx: 3, vy: 1, k: 1 }; // wave drift (pattern px/s) and strength; set from the real wind and wave height when known
 const WN = 128, wpat = document.createElement("canvas"); wpat.width = wpat.height = WN;
 const wctx = wpat.getContext("2d"), wimg = wctx.createImageData(WN, WN);
 const WV = [[6, 2, .8], [-2, 8, -.6], [4, -6, 1.0]], WT = 2 * Math.PI / WN;
 const wsx = WV.map(() => new Float32Array(WN)), wcx = WV.map(() => new Float32Array(WN)), wsy = WV.map(() => new Float32Array(WN)), wcy = WV.map(() => new Float32Array(WN));
-WV.forEach((w, k) => { for (let i = 0; i < WN; i++) { wsy[k][i] = Math.sin(WT * w[1] * i); wcy[k][i] = Math.cos(WT * w[1] * i); } });
-function drawWaves(t) {
-  WV.forEach((w, k) => { for (let i = 0; i < WN; i++) { const a = WT * w[0] * i + w[2] * t; wsx[k][i] = Math.sin(a); wcx[k][i] = Math.cos(a); } });
-  const D = wimg.data;
+let wox = 0, woy = 0;
+function drawWaves(t, dt) {
+  wox = (wox + SEA.vx * dt) % WN; woy = (woy + SEA.vy * dt) % WN;
+  WV.forEach((w, k) => { for (let i = 0; i < WN; i++) {
+    const a = WT * w[0] * (i - wox) + w[2] * t, b = WT * w[1] * (i - woy);
+    wsx[k][i] = Math.sin(a); wcx[k][i] = Math.cos(a); wsy[k][i] = Math.sin(b); wcy[k][i] = Math.cos(b);
+  } });
+  const D = wimg.data, [r, g, b] = WAVE.c, cr = WAVE.crest * SEA.k;
   for (let y = 0; y < WN; y++) for (let x = 0; x < WN; x++) {
     let v = 0; for (let k = 0; k < 3; k++) v += wsx[k][x] * wcy[k][y] + wcx[k][x] * wsy[k][y];
     v /= 3; const e = clamp((v - .15) / .8, 0, 1), crest = e * e * (3 - 2 * e), o = (y * WN + x) * 4;
-    D[o] = 150; D[o + 1] = 215; D[o + 2] = 255; D[o + 3] = (.03 * (v + 1) + .17 * crest) * 255;
+    D[o] = r; D[o + 1] = g; D[o + 2] = b; D[o + 3] = Math.min(255, (WAVE.base * (v + 1) + cr * crest) * 255);
   }
   wctx.putImageData(wimg, 0, 0);
   for (const tile of waterTiles) {
@@ -183,12 +214,13 @@ function matchDest(str) {
   const last = String(str).split("→").pop().toUpperCase().replace(/[^A-Z]/g, "");
   return last.length < 4 ? null : DEST.find(p => p.keys.some(k => last.includes(k))) || null;
 }
-const setScale = () => $("map").style.setProperty("--k", clamp(.45 + (map.getZoom() - 7) * .13, .45, 1.5));
+const setScale = () => { curK = clamp(.45 + (map.getZoom() - 7) * .13, .45, 1.5); $("map").style.setProperty("--k", curK); };
 map.on("zoom zoomend", setScale);
 
 /* ---------- state ---------- */
 let harbour = ALL[0], area = null, portMark = null;
 let ships = new Map(), selected = null, demo = false, filter = new Set(), query = "";
+let themeMode = "auto", mode3d = false, following = null;
 let ws = null, gen = 0, retry = 1000, live = false, everHeard = false, noticeTimer = null, noticeDismissed = false;
 
 /* ---------- harbour handling ---------- */
@@ -209,6 +241,7 @@ function setHarbour(h, fly) {
   if (fly) map.flyTo(p, 10.5, { duration: 1.4 }); else map.setView(p, 10.5);
   if (!h.custom) history.replaceState(null, "", "#" + h.id);
   resetNotice();
+  following = null; applyTheme(true); loadWeather();
   if (demo) startDemo(); else connect();
   render(true);
 }
@@ -289,7 +322,13 @@ function frame() {
     s.disp[0] += (t[0] - s.disp[0]) * .12; s.disp[1] += (t[1] - s.disp[1]) * .12;
     s.marker.setLatLng(s.disp);
   }
-  if (now - lastWave > 40 && (!still || !lastWave)) { lastWave = now; drawWaves(now / 1000); }
+  if (following) {
+    const f = ships.get(following);
+    if (f && f.disp) { const d = map.latLngToContainerPoint(f.disp).subtract(map.getSize().divideBy(2)); if (Math.abs(d.x) + Math.abs(d.y) > 1.5) map.panBy(d, { animate: false }); }
+    else following = null;
+  }
+  if (now - lastWave > 40 && (!still || !lastWave)) { drawWaves(now / 1000, lastWave ? Math.min((now - lastWave) / 1000, .2) : 0); lastWave = now; }
+  if (mode3d) render3d(now);
   requestAnimationFrame(frame);
 }
 
@@ -356,12 +395,14 @@ function detail() {
     ${eta ? row("ETA", eta) : ""}${destRow}${s.draught ? row("Draught", s.draught + " m") : ""}${row("MMSI", s.mmsi)}${s.imo ? row("IMO", s.imo) : ""}
     ${row("Last heard", ago((now - s.seen) / 1000))}`;
   if (!box.firstChild) {
-    box.innerHTML = '<div class="detail"><div class="hd"></div><dl></dl><p class="note"><b style="color:var(--c)">Solid line</b>: where it has been (GPS positions). <b>Dotted white</b>: one hour ahead on its current course. <b style="color:#5eead4">Teal dashes</b>: straight line to its destination port, not the shipping lane.</p><button class="x" data-close aria-label="Close">×</button></div>';
+    box.innerHTML = '<div class="detail"><div class="hd"></div><dl></dl><button class="follow" data-follow aria-pressed="false">◎ Follow this ship</button><p class="note"><b style="color:var(--c)">Solid line</b>: where it has been (GPS positions). <b>Dotted white</b>: one hour ahead on its current course. <b style="color:#5eead4">Teal dashes</b>: straight line to its destination port, not the shipping lane.</p><button class="x" data-close aria-label="Close">×</button></div>';
     box._hh = box._ff = null;
   }
   const d = box.firstChild; d.style.setProperty("--c", c.color);
   if (box._hh !== head) { d.querySelector(".hd").innerHTML = head; box._hh = head; }
   if (box._ff !== facts) { d.querySelector("dl").innerHTML = facts; box._ff = facts; }
+  const fb = d.querySelector("[data-follow]"), fo = following === s.mmsi;
+  fb.setAttribute("aria-pressed", fo); fb.textContent = fo ? "◎ Following · tap to stop" : "◎ Follow this ship";
 }
 function drawRoute(s) {
   if (!s || !s.disp) { routeLayer.clearLayers(); R = null; return; }
@@ -398,6 +439,7 @@ async function fetchTrack(s) { // earlier GPS positions from the feed's history,
 }
 function select(id) {
   selected = id === selected ? null : id;
+  if (following !== selected) following = null;
   for (const s of ships.values()) s.marker && s.marker.getElement() && s.marker.getElement().classList.toggle("sel", s.mmsi === selected);
   $("detail").innerHTML = ""; dirty = true;
   const s = ships.get(selected);
@@ -487,6 +529,55 @@ function setDemo(on) {
   render(true);
 }
 
+/* ---------- day / night, local time, weather ---------- */
+const THEME_ICON = { day: "☀️", dusk: "🌅", night: "🌙" };
+function applyTheme(force) {
+  const ms = nowT(), sun = sunPos(harbour.lat, harbour.lon, ms);
+  const auto = sun.alt > 6 ? "day" : sun.alt > -6 ? "dusk" : "night";
+  const t = themeMode === "auto" ? auto : themeMode;
+  if (t !== theme || force) { theme = t; document.documentElement.dataset.theme = t; Object.assign(WAVE, WAVE_PALETTE[t]); }
+  const light = t === "night" ? { alt: 38, az: 300 } : { alt: Math.max(sun.alt, t === "dusk" ? 10 : 25), az: sun.az };
+  if (window.Ships3D && Ships3D.ready) Ships3D.setLighting(light.alt, light.az, t);
+  $("when").innerHTML = `<span>${THEME_ICON[t]} ${t[0].toUpperCase() + t.slice(1)}${t !== auto ? " (manual)" : ""}</span><span>🕒 ${localClock(harbour, ms)} local</span>`;
+  $("when").title = `The sun is ${Math.abs(sun.alt).toFixed(0)}° ${sun.alt >= 0 ? "above" : "below"} the horizon at ${harbour.name}`;
+  $("themeBtn").textContent = "Theme: " + { auto: "Auto", day: "Day", night: "Night" }[themeMode];
+}
+let wgen = 0;
+const wxIcon = (c, day) => c === 0 ? (day ? "☀️" : "🌙") : c <= 2 ? "🌤️" : c === 3 ? "☁️" : c <= 48 ? "🌫️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "🌨️" : c <= 82 ? "🌧️" : c <= 86 ? "🌨️" : "⛈️";
+async function loadWeather() {
+  const my = ++wgen, q = `latitude=${harbour.lat}&longitude=${harbour.lon}`;
+  $("wx").hidden = true;
+  try {
+    const [w, m] = await Promise.all([
+      fetch(`https://api.open-meteo.com/v1/forecast?${q}&current=temperature_2m,wind_speed_10m,wind_direction_10m,weather_code,is_day&wind_speed_unit=kn`).then(r => r.ok ? r.json() : null),
+      fetch(`https://marine-api.open-meteo.com/v1/marine?${q}&current=wave_height`).then(r => r.ok ? r.json() : null).catch(() => null)]);
+    if (my !== wgen || !w || !w.current) return;
+    const c = w.current, kn = c.wind_speed_10m, dir = c.wind_direction_10m, wave = m && m.current ? m.current.wave_height : null;
+    const brg = rad((dir + 180) % 360), sp = 2 + kn * .7; // waves travel downwind
+    SEA.vx = Math.sin(brg) * sp; SEA.vy = -Math.cos(brg) * sp; SEA.k = clamp(.7 + (wave != null ? wave : kn / 14) * .45, .7, 1.7);
+    $("wx").innerHTML = `<span>${wxIcon(c.weather_code, c.is_day)} ${Math.round(c.temperature_2m)}°C</span><span>💨 ${Math.round(kn)} kn ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(dir / 45) % 8]}</span>` +
+      (wave != null ? `<span>🌊 ${wave.toFixed(1)} m</span>` : "");
+    $("wx").title = "Live weather at the port. The animated waves follow this wind and wave height."; $("wx").hidden = false;
+  } catch (e) { /* weather is optional */ }
+}
+
+/* ---------- 3D ships ---------- */
+function render3d(now) {
+  const items = [];
+  for (const s of ships.values()) {
+    if (!s.marker || !s.disp) continue;
+    const p = map.latLngToContainerPoint(s.disp);
+    items.push({ id: s.mmsi, x: p.x, y: p.y, L: sizeOf(s)[1] * curK * 1.1, yaw: s.rot, cat: s.cat, color: CAT[s.cat].color, seed: s.mmsi % 97, sog: s.sog || 0 });
+  }
+  Ships3D.render(items, now / 1000, SEA.k);
+}
+function set3D(on) {
+  const ok = !!(window.Ships3D && Ships3D.ready); mode3d = !!on && ok;
+  $("map").classList.toggle("mode3d", mode3d); if (ok) Ships3D.setEnabled(mode3d);
+  $("view3d").setAttribute("aria-pressed", mode3d);
+}
+function size3d() { if (window.Ships3D && Ships3D.ready) { const z = map.getSize(); Ships3D.resize(z.x, z.y); } }
+
 /* ---------- events ---------- */
 $("harbour").onchange = e => pick(e.target.value);
 $("here").onclick = () => {
@@ -495,13 +586,21 @@ $("here").onclick = () => {
   $("harbour").value = "custom";
 };
 $("demoBtn").onclick = () => setDemo(!demo);
+$("view3d").onclick = () => set3D(!mode3d);
+$("themeBtn").onclick = () => { themeMode = themeMode === "auto" ? "day" : themeMode === "day" ? "night" : "auto"; applyTheme(true); };
+map.on("dragstart", () => { if (following) { following = null; dirty = true; } });
+map.on("zoomstart", () => $("map").classList.add("zooming"));
+map.on("zoomend", () => $("map").classList.remove("zooming"));
 $("q").oninput = e => { query = e.target.value.trim(); dirty = true; render(true); };
 $("stats").onclick = e => {
   const b = e.target.closest("[data-cat]"); if (!b) return;
   filter.has(b.dataset.cat) ? filter.delete(b.dataset.cat) : filter.add(b.dataset.cat); render(true);
 };
 $("list").onclick = e => { const b = e.target.closest(".card"); if (b) select(+b.dataset.id); };
-$("detail").onclick = e => { if (e.target.closest("[data-close]")) select(selected); };
+$("detail").onclick = e => {
+  if (e.target.closest("[data-close]")) select(selected);
+  else if (e.target.closest("[data-follow]")) { following = following === selected ? null : selected; detail(); }
+};
 $("notice").onclick = e => { const b = e.target.closest("[data-act]"); if (b) $("notice")._a[+b.dataset.act][1](); };
 $("handle").onclick = () => $("panel").classList.toggle("min");
 document.addEventListener("keydown", e => { if (e.key === "Escape" && selected) select(selected); });
@@ -509,12 +608,18 @@ map.on("click", () => { if (selected) select(selected); });
 
 /* ---------- start ---------- */
 fillSelect(); setScale();
+const gl = !!(window.Ships3D && Ships3D.init($("map")));
+if (!gl) $("view3d").hidden = true;
+map.on("resize", size3d); size3d(); set3D(gl && !params.has("2d"));
 const startId = location.hash.slice(1);
 if (innerWidth <= 820) $("panel").classList.add("min");
 setHarbour(ALL.find(h => h.id === startId) || ALL[0], false);
 if (new URLSearchParams(location.search).has("demo")) setDemo(true);
+let tick = 0;
 setInterval(() => {
   const now = Date.now();
+  if (!(++tick % 5)) applyTheme();
+  if (!(tick % 900)) loadWeather();
   for (const [id, s] of ships) if (!demo && s.seen && now - s.seen > 30 * 60000) { s.marker && s.marker.remove(); s.trailLine && s.trailLine.remove(); ships.delete(id); dirty = true; }
   dirty = true; render();
 }, 1000);
