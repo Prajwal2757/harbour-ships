@@ -123,6 +123,66 @@ L.control.zoom({ position: "bottomleft" }).addTo(map);
 L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { subdomains: "abcd", maxZoom: 18 }).addTo(map);
 L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", { maxZoom: 18, opacity: .85 }).addTo(map);
 const trailLayer = L.layerGroup().addTo(map);
+const routeLayer = L.layerGroup().addTo(map);
+let R = null; // route drawing for the selected ship
+
+/* ---------- animated water: waves drawn only where the map tile is sea ---------- */
+const waterTiles = new Set();
+const WaterLayer = L.GridLayer.extend({
+  createTile(c, done) {
+    const tile = document.createElement("canvas"); tile.width = tile.height = 256;
+    const img = new Image(); img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const m = document.createElement("canvas"); m.width = m.height = 256;
+        const x = m.getContext("2d", { willReadFrequently: true });
+        x.drawImage(img, 0, 0, 256, 256);
+        const d = x.getImageData(0, 0, 256, 256), p = d.data;
+        for (let i = 0; i < p.length; i += 4) { const water = p[i + 2] - p[i] > 9 && p[i + 2] > 25; p[i] = p[i + 1] = p[i + 2] = 255; p[i + 3] = water ? 255 : 0; }
+        x.putImageData(d, 0, 0); tile._mask = m; tile._ctx = tile.getContext("2d"); waterTiles.add(tile);
+      } catch (e) { /* tile not readable: no waves here */ }
+      done(null, tile);
+    };
+    img.onerror = () => done(null, tile);
+    img.src = `https://${"abcd"[(c.x + c.y) % 4]}.basemaps.cartocdn.com/dark_all/${c.z}/${c.x}/${c.y}.png`;
+    return tile;
+  }
+});
+map.createPane("waves"); map.getPane("waves").style.zIndex = 250; map.getPane("waves").style.pointerEvents = "none";
+new WaterLayer({ pane: "waves", tileSize: 256, maxZoom: 18, keepBuffer: 1 }).on("tileunload", e => waterTiles.delete(e.tile)).addTo(map);
+const WN = 128, wpat = document.createElement("canvas"); wpat.width = wpat.height = WN;
+const wctx = wpat.getContext("2d"), wimg = wctx.createImageData(WN, WN);
+const WV = [[6, 2, .8], [-2, 8, -.6], [4, -6, 1.0]], WT = 2 * Math.PI / WN;
+const wsx = WV.map(() => new Float32Array(WN)), wcx = WV.map(() => new Float32Array(WN)), wsy = WV.map(() => new Float32Array(WN)), wcy = WV.map(() => new Float32Array(WN));
+WV.forEach((w, k) => { for (let i = 0; i < WN; i++) { wsy[k][i] = Math.sin(WT * w[1] * i); wcy[k][i] = Math.cos(WT * w[1] * i); } });
+function drawWaves(t) {
+  WV.forEach((w, k) => { for (let i = 0; i < WN; i++) { const a = WT * w[0] * i + w[2] * t; wsx[k][i] = Math.sin(a); wcx[k][i] = Math.cos(a); } });
+  const D = wimg.data;
+  for (let y = 0; y < WN; y++) for (let x = 0; x < WN; x++) {
+    let v = 0; for (let k = 0; k < 3; k++) v += wsx[k][x] * wcy[k][y] + wcx[k][x] * wsy[k][y];
+    v /= 3; const e = clamp((v - .15) / .8, 0, 1), crest = e * e * (3 - 2 * e), o = (y * WN + x) * 4;
+    D[o] = 150; D[o + 1] = 215; D[o + 2] = 255; D[o + 3] = (.03 * (v + 1) + .17 * crest) * 255;
+  }
+  wctx.putImageData(wimg, 0, 0);
+  for (const tile of waterTiles) {
+    const c = tile._ctx; c.globalCompositeOperation = "copy"; c.drawImage(wpat, 0, 0, 256, 256);
+    c.globalCompositeOperation = "destination-in"; c.drawImage(tile._mask, 0, 0);
+  }
+}
+let lastWave = 0; const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ---------- destination ports (for the line to where a ship is heading) ---------- */
+const DEST = ("Mangaluru,12.93,74.81,INIXE MANGALORE MANGALURU|Mumbai,18.95,72.85,INBOM MUMBAI BOMBAY|Nhava Sheva (JNPT),18.95,72.95,INNSA NHAVASHEVA JNPT|Kochi,9.97,76.25,INCOK COCHIN KOCHI|" +
+ "Chennai,13.1,80.3,INMAA CHENNAI MADRAS|Visakhapatnam,17.68,83.3,INVTZ VIZAG VISAKHAPATNAM|Tuticorin,8.75,78.2,INTUT TUTICORIN|Mundra,22.74,69.7,INMUN MUNDRA|Kandla,23.0,70.22,INIXY KANDLA|" +
+ "Mormugao,15.41,73.79,INMRM MORMUGAO|Paradip,20.26,86.7,INPBD PARADIP|Colombo,6.95,79.84,LKCMB COLOMBO|Jebel Ali,25.01,55.06,AEJEA JEBELALI DUBAI|Fujairah,25.17,56.37,AEFJR FUJAIRAH|" +
+ "Salalah,16.94,54.0,OMSLL SALALAH|Singapore,1.26,103.84,SGSIN SINGAPORE|Port Klang,3.0,101.38,MYPKG PORTKLANG|Jeddah,21.48,39.17,SAJED JEDDAH|Rotterdam,51.95,4.1,NLRTM ROTTERDAM|" +
+ "Antwerp,51.3,4.3,BEANR ANTWERP|Hamburg,53.54,9.95,DEHAM HAMBURG|Oslo,59.9,10.72,NOOSL OSLO|Bergen,60.4,5.3,NOBGO BERGEN|Helsinki,60.15,24.95,FIHEL HELSINKI|New York,40.67,-74.04,USNYC NEWYORK|" +
+ "Los Angeles,33.72,-118.27,USLAX USLGB LOSANGELES LONGBEACH|Sydney,-33.85,151.25,AUSYD SYDNEY|Shanghai,31.23,121.5,CNSHA SHANGHAI|Hong Kong,22.3,114.15,HKHKG HONGKONG|Suez,29.95,32.55,EGSUZ SUEZ")
+  .split("|").map(r => { const [n, a, o, k] = r.split(","); return { name: n, lat: +a, lon: +o, keys: k.split(" ") }; });
+function matchDest(str) {
+  const last = String(str).split("→").pop().toUpperCase().replace(/[^A-Z]/g, "");
+  return last.length < 4 ? null : DEST.find(p => p.keys.some(k => last.includes(k))) || null;
+}
 const setScale = () => $("map").style.setProperty("--k", clamp(.45 + (map.getZoom() - 7) * .13, .45, 1.5));
 map.on("zoom zoomend", setScale);
 
@@ -161,7 +221,7 @@ function apply(e) {
   const m = e.message || {}, A = m.ReportA || {}, B = m.ReportB || {};
   const name = clean(m.Name || A.Name); if (name) s.name = name;
   const type = m.Type || B.ShipType; if (type) { s.type = type; s.cat = catOf(type); }
-  const dest = clean(m.Destination); if (dest) s.dest = dest.replace(/\s*>\s*/g, " → ");
+  const dest = clean(m.Destination); if (dest) s.dest = dest.replace(/\s*>\s*/g, " → "); s.destPort = matchDest(s.dest);
   const dim = m.Dimension || B.Dimension; if (dim && dim.A + dim.B > 0) { s.len = dim.A + dim.B; s.beam = (dim.C || 0) + (dim.D || 0); }
   if (m.MaximumStaticDraught) s.draught = m.MaximumStaticDraught;
   if (m.Eta && m.Eta.Month) s.eta = m.Eta;
@@ -178,7 +238,7 @@ function apply(e) {
       if (h != null) s.head = h;
       if (m.NavigationalStatus != null) s.nav = m.NavigationalStatus;
       const last = s.trail[s.trail.length - 1];
-      if (!last || dist(last, s.pos) > .025) { s.trail.push(s.pos); if (s.trail.length > 30) s.trail.shift(); }
+      if (!last || dist(last, s.pos) > .025) { s.trail.push(s.pos); if (s.trail.length > 120) s.trail.shift(); }
       everHeard = true;
     }
   }
@@ -214,7 +274,7 @@ function upsert(s) {
 }
 function clearShips() {
   for (const s of ships.values()) { s.marker && s.marker.remove(); s.trailLine && s.trailLine.remove(); }
-  ships.clear(); selected = null; everHeard = false; dirty = true;
+  routeLayer.clearLayers(); R = null; ships.clear(); selected = null; everHeard = false; dirty = true;
   for (const el of cards.values()) el.remove(); cards.clear();
   $("detail").innerHTML = "";
 }
@@ -229,6 +289,7 @@ function frame() {
     s.disp[0] += (t[0] - s.disp[0]) * .12; s.disp[1] += (t[1] - s.disp[1]) * .12;
     s.marker.setLatLng(s.disp);
   }
+  if (now - lastWave > 40 && (!still || !lastWave)) { lastWave = now; drawWaves(now / 1000); }
   requestAnimationFrame(frame);
 }
 
@@ -269,7 +330,7 @@ function render(force) {
     emp.hidden = false;
     emp.textContent = all.length ? "No ships match your search or filter." : demo ? "Starting demo…" : live ? "Listening for ships near " + harbour.name + "…" : "Connecting to the ship feed…";
   } else emp.hidden = true;
-  if (selected) detail();
+  if (selected) { detail(); drawRoute(ships.get(selected)); }
   // header pill
   const p = $("pill");
   p.className = "pill " + (demo ? "demo" : live ? "live" : ws ? "connecting" : "off");
@@ -281,27 +342,66 @@ function detail() {
   const c = CAT[s.cat], f = flagOf(s.mmsi), now = Date.now();
   const eta = s.eta ? `${s.eta.Day} ${MON[(s.eta.Month || 1) - 1]} ${String(s.eta.Hour).padStart(2, "0")}:${String(s.eta.Minute).padStart(2, "0")} UTC` : null;
   const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  let destRow = "";
+  if (s.destPort) {
+    const km = dist(s.disp || s.pos, [s.destPort.lat, s.destPort.lon]), h = s.sog > 0.5 ? km / (s.sog * 1.852) : null;
+    destRow = row("To " + esc(s.destPort.name), Math.round(km) + " km" + (h != null ? " · " + (h < 1 ? Math.round(h * 60) + " min" : h < 48 ? h.toFixed(1) + " h" : Math.round(h / 24) + " days") : ""));
+  }
   const head = `<div class="big">${shipSVG(s.cat, c.color, s.mmsi % 97)}</div>
     <div><div class="kind">${c.kind}</div><h2>${esc(s.name || "Vessel " + s.mmsi)}${demo ? '<span class="tag">demo</span>' : ""}</h2>
     <div class="dest">${s.dest ? "Heading to <b>" + esc(s.dest) + "</b>" : "Destination not broadcast"}</div></div>`;
   const facts = `${row("Speed", s.sog != null ? s.sog.toFixed(1) + " knots" : "unknown")}${row("Heading", s.head != null ? Math.round(s.head) + "°" : "unknown")}
     ${row("Status", s.nav != null ? NAV[s.nav] || "Other" : "unknown")}${row("Flag", f ? f.emoji + " " + f.code : "unknown")}
     ${row("Size", s.len ? Math.round(s.len) + " × " + Math.round(s.beam) + " m" : "unknown")}${row("From port", dist(s.disp || s.pos, [harbour.lat, harbour.lon]).toFixed(1) + " km")}
-    ${eta ? row("ETA", eta) : ""}${s.draught ? row("Draught", s.draught + " m") : ""}${row("MMSI", s.mmsi)}${s.imo ? row("IMO", s.imo) : ""}
+    ${eta ? row("ETA", eta) : ""}${destRow}${s.draught ? row("Draught", s.draught + " m") : ""}${row("MMSI", s.mmsi)}${s.imo ? row("IMO", s.imo) : ""}
     ${row("Last heard", ago((now - s.seen) / 1000))}`;
   if (!box.firstChild) {
-    box.innerHTML = '<div class="detail"><div class="hd"></div><dl></dl><button class="x" data-close aria-label="Close">×</button></div>';
+    box.innerHTML = '<div class="detail"><div class="hd"></div><dl></dl><p class="note"><b style="color:var(--c)">Solid line</b>: where it has been (GPS positions). <b>Dotted white</b>: one hour ahead on its current course. <b style="color:#5eead4">Teal dashes</b>: straight line to its destination port, not the shipping lane.</p><button class="x" data-close aria-label="Close">×</button></div>';
     box._hh = box._ff = null;
   }
   const d = box.firstChild; d.style.setProperty("--c", c.color);
   if (box._hh !== head) { d.querySelector(".hd").innerHTML = head; box._hh = head; }
   if (box._ff !== facts) { d.querySelector("dl").innerHTML = facts; box._ff = facts; }
 }
+function drawRoute(s) {
+  if (!s || !s.disp) { routeLayer.clearLayers(); R = null; return; }
+  const col = CAT[s.cat].color, o = { interactive: false, lineCap: "round" };
+  if (!R || R.id !== s.mmsi) {
+    routeLayer.clearLayers();
+    R = { id: s.mmsi, port: null, glow: L.polyline([], { ...o, color: col, weight: 9, opacity: .14 }), line: L.polyline([], { ...o, color: col, weight: 3.5, opacity: .95 }),
+      ahead: L.polyline([], { ...o, color: "#fff", weight: 2, opacity: .8, dashArray: "2 8" }), dest: L.polyline([], { ...o, color: "#5eead4", weight: 2, opacity: .9, dashArray: "8 8", className: "route-flow" }) };
+    [R.glow, R.line, R.ahead, R.dest].forEach(l => l.addTo(routeLayer));
+  }
+  const pts = [...(s.track || []), ...s.trail, s.disp];
+  R.glow.setLatLngs(pts); R.line.setLatLngs(pts);
+  R.ahead.setLatLngs(s.sog > 0.5 && s.cog != null ? [s.disp, move(s.disp, s.cog, Math.min(s.sog * 0.514444 * 3600, 60000))] : []);
+  const dp = s.destPort;
+  if (R.port && (!dp || R.portName !== dp.name)) { R.port.remove(); R.port = null; }
+  if (dp && dist(s.disp, [dp.lat, dp.lon]) > 1) {
+    R.dest.setLatLngs([s.disp, [dp.lat, dp.lon]]);
+    if (!R.port) { R.portName = dp.name; R.port = L.circleMarker([dp.lat, dp.lon], { radius: 6, color: "#5eead4", fillColor: "#5eead4", fillOpacity: .5, weight: 2 }).bindTooltip(dp.name, { permanent: true, direction: "top", className: "stip" }).addTo(routeLayer); }
+  } else R.dest.setLatLngs([]);
+}
+async function fetchTrack(s) { // earlier GPS positions from the feed's history, if it offers them
+  if (demo || s.trackTried) return; s.trackTried = true;
+  try {
+    const r = await fetch("https://ais.openwaters.io/v1/vessels/" + s.mmsi + "/track"); if (!r.ok) return;
+    const j = await r.json(), pts = [];
+    (function walk(a) { if (!Array.isArray(a)) return; if (a.length >= 2 && typeof a[0] === "number" && typeof a[1] === "number") { pts.push([a[1], a[0]]); return; } a.forEach(walk); })(
+      j.features ? j.features.map(f => f.geometry && f.geometry.coordinates) : j.geometry ? j.geometry.coordinates : j.coordinates);
+    let ok = pts.filter(p => Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180);
+    if (ok.length < 2) return;
+    if (dist(ok[0], s.pos) < dist(ok[ok.length - 1], s.pos)) ok.reverse();
+    if (dist(ok[ok.length - 1], s.pos) > 100) return;
+    const step = Math.ceil(ok.length / 400); s.track = ok.filter((_, i) => i % step === 0);
+  } catch (e) { /* no history available */ }
+}
 function select(id) {
   selected = id === selected ? null : id;
   for (const s of ships.values()) s.marker && s.marker.getElement() && s.marker.getElement().classList.toggle("sel", s.mmsi === selected);
   $("detail").innerHTML = ""; dirty = true;
   const s = ships.get(selected);
+  if (!s) { routeLayer.clearLayers(); R = null; } else { fetchTrack(s); drawRoute(s); }
   if (s) { map.flyTo(s.disp || s.pos, Math.max(map.getZoom(), 12), { duration: .9 }); if (innerWidth <= 820) $("panel").classList.remove("min"); }
   render(true);
 }

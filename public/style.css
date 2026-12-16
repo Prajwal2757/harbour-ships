@@ -113,3 +113,8 @@ footer{font-size:11px;color:var(--dim);line-height:1.4}
   .notice{bottom:calc(46vh + 22px);max-width:calc(100% - 28px)}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.detail .note{font-size:11px;color:var(--dim);margin:12px 0 0;line-height:1.5}
+.route-flow{animation:dash 1.2s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-32}}
+.leaflet-waves-pane canvas{mix-blend-mode:screen}

@@ -4,6 +4,8 @@ A live, animated map of ships near a harbour. Pick a port, tap a ship, and see i
 
 - Ship icons by type (tanker, cargo with containers, passenger, fishing, tug, pleasure craft), sized by real length and turned to their heading
 - Smooth movement between reports, wakes and trails
+- Animated waves on the sea (drawn only on water, not land)
+- Tap a ship to see its route: where it has been (GPS positions), one hour ahead on its course, and a straight line to its destination port when the port is known (about 30 ports recognised)
 - 22 harbours built in, plus "Watch this area" for any spot on the map
 - Search, type filters, selected-ship card, mobile bottom sheet
 - Demo mode (add `?demo` to the address) when no real ships are in range
