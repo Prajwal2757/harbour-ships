@@ -118,3 +118,5 @@ footer{font-size:11px;color:var(--dim);line-height:1.4}
 .route-flow{animation:dash 1.2s linear infinite}
 @keyframes dash{to{stroke-dashoffset:-32}}
 .leaflet-waves-pane canvas{mix-blend-mode:screen}
+
+.base-tiles{filter:invert(1) hue-rotate(180deg) brightness(.78) contrast(.92) saturate(.85)}

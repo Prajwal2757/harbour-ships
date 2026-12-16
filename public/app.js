@@ -120,7 +120,7 @@ const sizeOf = s => {
 /* ---------- map ---------- */
 const map = L.map("map", { zoomControl: false, zoomSnap: .5, attributionControl: false, preferCanvas: false });
 L.control.zoom({ position: "bottomleft" }).addTo(map);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { subdomains: "abcd", maxZoom: 18 }).addTo(map);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, className: "base-tiles" }).addTo(map);
 L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", { maxZoom: 18, opacity: .85 }).addTo(map);
 const trailLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
@@ -138,13 +138,13 @@ const WaterLayer = L.GridLayer.extend({
         const x = m.getContext("2d", { willReadFrequently: true });
         x.drawImage(img, 0, 0, 256, 256);
         const d = x.getImageData(0, 0, 256, 256), p = d.data;
-        for (let i = 0; i < p.length; i += 4) { const water = p[i + 2] - p[i] > 9 && p[i + 2] > 25; p[i] = p[i + 1] = p[i + 2] = 255; p[i + 3] = water ? 255 : 0; }
+        for (let i = 0; i < p.length; i += 4) { const water = p[i + 2] - p[i] > 25 && p[i + 2] > 150; p[i] = p[i + 1] = p[i + 2] = 255; p[i + 3] = water ? 255 : 0; }
         x.putImageData(d, 0, 0); tile._mask = m; tile._ctx = tile.getContext("2d"); waterTiles.add(tile);
       } catch (e) { /* tile not readable: no waves here */ }
       done(null, tile);
     };
     img.onerror = () => done(null, tile);
-    img.src = `https://${"abcd"[(c.x + c.y) % 4]}.basemaps.cartocdn.com/dark_all/${c.z}/${c.x}/${c.y}.png`;
+    img.src = `https://tile.openstreetmap.org/${c.z}/${c.x}/${c.y}.png`;
     return tile;
   }
 });

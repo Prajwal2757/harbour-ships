@@ -14,7 +14,7 @@ It is a static website with no backend and no API key.
 
 ## Data
 - Ships: [Open Waters AIS](https://openwaters.io/ais/), `wss://ais.openwaters.io/v1/stream` (anonymous: 100 sq. degrees, 2 streams, 20 messages a second per address)
-- Map: OpenStreetMap, CARTO and OpenSeaMap tiles
+- Map: OpenStreetMap (darkened in the page) and OpenSeaMap tiles. OpenStreetMap's free tile server is meant for light use; for heavy traffic use a tile provider with a key or host your own
 
 AIS reaches roughly 40 nautical miles from a receiver. A port with no receiver nearby shows no ships, so coverage varies. Add a receiver with [AIS-catcher](https://www.aiscatcher.org/) to cover your own harbour. Not for navigation.
 
