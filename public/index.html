@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Harbour Ships · live vessels near any port</title>
+<meta name="description" content="Watch real ships move near a harbour. Pick a port, tap a ship, see its name, type, destination and speed.">
+<meta name="theme-color" content="#071521">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="map" aria-label="Map of ships"></div>
+
+  <header class="glass top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#0e3a52"/><path d="M16 6v3M12 9h8M16 9v14M8 18c0 4 3.6 7 8 7s8-3 8-7M8 18l-2 1.5M24 18l2 1.5" fill="none" stroke="#5eead4" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <div><h1>Harbour Ships</h1><p id="sub">Live vessels near the port</p></div>
+    </div>
+    <div class="controls">
+      <label class="sr" for="harbour">Harbour</label>
+      <select id="harbour"></select>
+      <button id="here" title="Watch the area at the centre of the map">Watch this area</button>
+      <button id="demoBtn" aria-pressed="false">Demo</button>
+    </div>
+    <span id="pill" class="pill connecting"><i></i><span>Connecting</span></span>
+  </header>
+
+  <aside id="panel" class="glass">
+    <button id="handle" class="handle" aria-label="Show or hide the ship list"></button>
+    <div id="stats" class="stats"></div>
+    <input id="q" type="search" placeholder="Search name, destination or MMSI" aria-label="Search ships">
+    <div id="detail"></div>
+    <div id="list" class="list"></div>
+    <p id="empty" class="empty" hidden></p>
+    <footer>AIS via <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters</a> · Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>, <a href="https://www.openseamap.org" target="_blank" rel="noopener">OpenSeaMap</a>. Not for navigation.</footer>
+  </aside>
+
+  <div id="notice" class="glass notice" hidden></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

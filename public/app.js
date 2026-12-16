@@ -1,0 +1,422 @@
+(() => {
+"use strict";
+
+/* ---------- data ---------- */
+const HARBOURS = [
+  ["India", [
+    ["mangaluru","New Mangalore",12.93,74.81],["mumbai","Mumbai and JNPT",18.95,72.9],["kochi","Kochi",9.97,76.25],
+    ["chennai","Chennai",13.1,80.3],["visakhapatnam","Visakhapatnam",17.68,83.3],["tuticorin","Tuticorin",8.75,78.2],
+    ["mundra","Mundra",22.74,69.7],["kandla","Kandla",23.0,70.2],["mormugao","Mormugao, Goa",15.41,73.79],["paradip","Paradip",20.26,86.7]]],
+  ["World", [
+    ["colombo","Colombo",6.95,79.84],["dubai","Jebel Ali, Dubai",25.01,55.06],["singapore","Singapore",1.25,103.85],
+    ["rotterdam","Rotterdam",51.95,4.1],["antwerp","Antwerp",51.3,4.3],["hamburg","Hamburg",53.54,9.95],
+    ["oslo","Oslo",59.9,10.72],["bergen","Bergen",60.4,5.3],["helsinki","Helsinki",60.15,24.95],
+    ["newyork","New York",40.67,-74.04],["losangeles","Los Angeles",33.72,-118.27],["sydney","Sydney",-33.85,151.25]]]
+].map(([g, l]) => [g, l.map(([id, name, lat, lon]) => ({ id, name, lat, lon }))]);
+const ALL = HARBOURS.flatMap(g => g[1]);
+
+const CAT = {
+  tanker:   { label: "Tankers",   color: "#ff8f3d", kind: "Tanker" },
+  cargo:    { label: "Cargo",     color: "#38bdf8", kind: "Cargo ship" },
+  passenger:{ label: "Passenger", color: "#c084fc", kind: "Passenger ship" },
+  fishing:  { label: "Fishing",   color: "#4ade80", kind: "Fishing vessel" },
+  tug:      { label: "Tugs and service", color: "#facc15", kind: "Tug or service vessel" },
+  pleasure: { label: "Pleasure",  color: "#f472b6", kind: "Pleasure craft" },
+  other:    { label: "Other",     color: "#94a3b8", kind: "Vessel" }
+};
+const catOf = t => {
+  if (!t) return "other";
+  if (t >= 80 && t < 90) return "tanker";
+  if (t >= 70 && t < 80) return "cargo";
+  if (t >= 60 && t < 70) return "passenger";
+  if (t === 30) return "fishing";
+  if ([31, 32, 33, 50, 51, 52, 53, 54, 55].includes(t)) return "tug";
+  if (t === 36 || t === 37) return "pleasure";
+  return "other";
+};
+const NAV = ["Under way", "At anchor", "Not under command", "Restricted manoeuvring", "Constrained by draught", "Moored", "Aground", "Fishing", "Sailing"];
+
+const MID = {};
+("IN:419,SG:563 564 565 566,NO:257 258 259,FI:230,NL:244 245 246,US:303 338 366 367 368 369,GB:232 233 234 235,PA:351 352 353 354 355 356 357 370 371 372 373 374," +
+ "LR:636 637,MH:538,HK:477,CN:412 413 414,GR:237 239 240 241,MT:215 229 248 249 256,BS:308 309 311,CY:209 210 212,DK:219 220,DE:211 218,JP:431 432," +
+ "KR:440 441,LK:417,PK:463,AE:470 471,SA:403,IT:247,ES:224 225,FR:226 227 228,BE:205,SE:265 266,AU:503,TH:567,MY:533,ID:525,VN:574,BD:405,OM:461,QA:466,TR:271")
+  .split(",").forEach(p => { const [c, m] = p.split(":"); m.split(" ").forEach(x => MID[x] = c); });
+const flagOf = mmsi => {
+  if (mmsi < 200000000 || mmsi >= 800000000) return null;
+  const c = MID[String(mmsi).slice(0, 3)];
+  return c ? { code: c, emoji: String.fromCodePoint(...[...c].map(ch => 127397 + ch.charCodeAt(0))) } : null;
+};
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const clean = s => (typeof s === "string" ? s.replace(/@+/g, "").replace(/\s+/g, " ").trim() : "");
+const rad = d => d * Math.PI / 180;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+function dist(a, b) { // km
+  const dLat = rad(b[0] - a[0]), dLon = rad(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLon / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+function move(p, bearing, meters) {
+  const b = rad(bearing);
+  return [p[0] + meters * Math.cos(b) / 111320, p[1] + meters * Math.sin(b) / (111320 * Math.cos(rad(p[0])))];
+}
+const ago = s => s < 60 ? Math.max(0, Math.round(s)) + " s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/* ---------- ship drawings (bow points up) ---------- */
+const HULL = "M12 1C17 9 19 18 19 28V55Q19 62 12 62Q5 62 5 55V28C5 18 7 9 12 1Z";
+const BOX = ["#f87171", "#fbbf24", "#60a5fa", "#34d399", "#e2e8f0", "#fb923c"];
+function shipSVG(cat, color, seed = 1) {
+  const wake = '<path class="wake" d="M8 62L12 92L16 62Z" fill="rgba(255,255,255,.22)"/><path class="wake" d="M10 62L12 78L14 62Z" fill="rgba(255,255,255,.35)"/>';
+  const bow = '<path class="bow" d="M6.5 15Q12 5 17.5 15" fill="none" stroke="rgba(255,255,255,.7)" stroke-width="1.4" stroke-linecap="round"/>';
+  const bridge = '<rect x="7" y="50" width="10" height="9" rx="2" fill="#e2e8f0"/><rect x="8.5" y="52" width="7" height="2" fill="#0f172a"/>';
+  let body;
+  switch (cat) {
+    case "tanker":
+      body = `<path d="${HULL}" fill="${color}"/><rect x="7.5" y="12" width="9" height="34" rx="2.5" fill="rgba(0,0,0,.28)"/>
+        <line x1="12" y1="12" x2="12" y2="46" stroke="rgba(255,255,255,.6)" stroke-width="1.2"/>
+        ${[17, 25, 33, 41].map(y => `<line x1="8.5" y1="${y}" x2="15.5" y2="${y}" stroke="rgba(255,255,255,.35)" stroke-width="1"/>`).join("")}${bridge}`;
+      break;
+    case "cargo": {
+      let boxes = "";
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++)
+        boxes += `<rect x="${7.6 + c * 3.1}" y="${12 + r * 7.2}" width="2.8" height="6.4" rx=".6" fill="${BOX[(seed * 7 + r * 3 + c * 5) % BOX.length]}"/>`;
+      body = `<path d="${HULL}" fill="${color}"/>${boxes}${bridge}`;
+      break;
+    }
+    case "passenger":
+      body = `<path d="${HULL}" fill="#f1f5f9" stroke="${color}" stroke-width="1.6"/>
+        <rect x="7.5" y="13" width="9" height="40" rx="3" fill="${color}" opacity=".35"/>
+        <rect x="8.5" y="16" width="7" height="14" rx="2" fill="#fff"/><rect x="8.5" y="33" width="7" height="12" rx="2" fill="#fff"/>
+        ${[19, 23, 27, 36, 40].map(y => `<rect x="9.5" y="${y}" width="5" height="1.4" fill="${color}"/>`).join("")}
+        <rect x="10" y="47" width="4" height="7" rx="1.5" fill="${color}"/>`;
+      break;
+    case "fishing":
+      body = `<path d="${HULL}" fill="${color}"/><rect x="8" y="38" width="8" height="12" rx="2" fill="#e2e8f0"/><rect x="9" y="41" width="6" height="2" fill="#0f172a"/>
+        <line x1="12" y1="16" x2="12" y2="38" stroke="#e2e8f0" stroke-width="1.2"/><line x1="12" y1="22" x2="4" y2="34" stroke="rgba(255,255,255,.55)" stroke-width="1"/><line x1="12" y1="22" x2="20" y2="34" stroke="rgba(255,255,255,.55)" stroke-width="1"/>`;
+      break;
+    case "tug":
+      body = `<path d="M12 12C19 16 20 23 20 32V50Q20 59 12 59Q4 59 4 50V32C4 23 5 16 12 12Z" fill="${color}"/>
+        <path d="M12 12C19 16 20 23 20 32V50Q20 59 12 59Q4 59 4 50V32C4 23 5 16 12 12Z" fill="none" stroke="#1e293b" stroke-width="1.4"/>
+        <rect x="7" y="30" width="10" height="14" rx="3" fill="#e2e8f0"/><rect x="8.5" y="33" width="7" height="3" fill="#0f172a"/><rect x="10.5" y="45" width="3" height="5" fill="#475569"/>`;
+      break;
+    case "pleasure":
+      body = `<path d="M12 4C15 14 16 24 16 34V54Q16 60 12 60Q8 60 8 54V34C8 24 9 14 12 4Z" fill="#f8fafc" stroke="${color}" stroke-width="1.2"/>
+        <path d="M12 12L20 38H12Z" fill="${color}" opacity=".9"/><path d="M11 16L5 38H11Z" fill="#fff" opacity=".9"/>`;
+      break;
+    default:
+      body = `<path d="${HULL}" fill="${color}"/><rect x="8" y="26" width="8" height="22" rx="2" fill="rgba(0,0,0,.25)"/>${bridge}`;
+  }
+  return `<svg viewBox="0 0 24 64" aria-hidden="true">${wake}${body}${bow}</svg>`;
+}
+const sizeOf = s => {
+  const base = { tanker: 46, cargo: 44, passenger: 42, fishing: 28, tug: 24, pleasure: 24, other: 30 }[s.cat];
+  const h = s.len ? clamp(14 + s.len / 5.5, 24, 64) : base;
+  return [Math.round(h * 0.375), Math.round(h)];
+};
+
+/* ---------- map ---------- */
+const map = L.map("map", { zoomControl: false, zoomSnap: .5, attributionControl: false, preferCanvas: false });
+L.control.zoom({ position: "bottomleft" }).addTo(map);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { subdomains: "abcd", maxZoom: 18 }).addTo(map);
+L.tileLayer("https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png", { maxZoom: 18, opacity: .85 }).addTo(map);
+const trailLayer = L.layerGroup().addTo(map);
+const setScale = () => $("map").style.setProperty("--k", clamp(.45 + (map.getZoom() - 7) * .13, .45, 1.5));
+map.on("zoom zoomend", setScale);
+
+/* ---------- state ---------- */
+let harbour = ALL[0], area = null, portMark = null;
+let ships = new Map(), selected = null, demo = false, filter = new Set(), query = "";
+let ws = null, gen = 0, retry = 1000, live = false, everHeard = false, noticeTimer = null, noticeDismissed = false;
+
+/* ---------- harbour handling ---------- */
+function fillSelect() {
+  $("harbour").innerHTML = HARBOURS.map(([g, l]) => `<optgroup label="${g}">${l.map(h => `<option value="${h.id}">${esc(h.name)}</option>`).join("")}</optgroup>`).join("") +
+    '<option value="custom" hidden>Custom area</option>';
+}
+function setHarbour(h, fly) {
+  harbour = h;
+  const p = [h.lat, h.lon];
+  area = [[p[0] - .75, p[1] - .75, p[0] + .75, p[1] + .75]]; // 1.5 degrees square, under the 100 sq. degree anonymous limit
+  clearShips();
+  $("harbour").value = h.id;
+  $("sub").textContent = (demo ? "Demo ships near " : "Live vessels near ") + h.name;
+  if (portMark) portMark.remove();
+  portMark = L.marker(p, { icon: L.divIcon({ className: "port-dot", html: "<span></span>", iconSize: [14, 14] }), interactive: false, keyboard: false })
+    .bindTooltip(h.name, { permanent: true, direction: "bottom", offset: [0, 8], className: "stip" }).addTo(map);
+  if (fly) map.flyTo(p, 10.5, { duration: 1.4 }); else map.setView(p, 10.5);
+  if (!h.custom) history.replaceState(null, "", "#" + h.id);
+  resetNotice();
+  if (demo) startDemo(); else connect();
+  render(true);
+}
+
+/* ---------- ship records ---------- */
+function apply(e) {
+  if (!e || !e.mmsi) return;
+  let s = ships.get(e.mmsi);
+  if (!s) { s = { mmsi: e.mmsi, cat: "other", trail: [], rot: 0 }; ships.set(e.mmsi, s); }
+  const m = e.message || {}, A = m.ReportA || {}, B = m.ReportB || {};
+  const name = clean(m.Name || A.Name); if (name) s.name = name;
+  const type = m.Type || B.ShipType; if (type) { s.type = type; s.cat = catOf(type); }
+  const dest = clean(m.Destination); if (dest) s.dest = dest.replace(/\s*>\s*/g, " → ");
+  const dim = m.Dimension || B.Dimension; if (dim && dim.A + dim.B > 0) { s.len = dim.A + dim.B; s.beam = (dim.C || 0) + (dim.D || 0); }
+  if (m.MaximumStaticDraught) s.draught = m.MaximumStaticDraught;
+  if (m.Eta && m.Eta.Month) s.eta = m.Eta;
+  if (m.ImoNumber) s.imo = m.ImoNumber;
+  if (e.source) s.source = e.source;
+  if (/Position/.test(e.msg_type || "")) {
+    const lat = e.lat ?? m.Latitude, lon = e.lon ?? m.Longitude;
+    if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      const now = Date.now(), seen = Date.parse(e.time) || now;
+      s.pos = [lat, lon]; s.seen = Math.min(seen, now); s.base = clamp(seen, now - 600000, now);
+      s.sog = m.Sog < 102.3 ? m.Sog : s.sog;
+      s.cog = m.Cog < 360 ? m.Cog : null;
+      const h = m.TrueHeading < 360 ? m.TrueHeading : (s.cog != null ? s.cog : s.head);
+      if (h != null) s.head = h;
+      if (m.NavigationalStatus != null) s.nav = m.NavigationalStatus;
+      const last = s.trail[s.trail.length - 1];
+      if (!last || dist(last, s.pos) > .025) { s.trail.push(s.pos); if (s.trail.length > 30) s.trail.shift(); }
+      everHeard = true;
+    }
+  }
+  if (s.pos) upsert(s);
+  dirty = true;
+}
+function upsert(s) {
+  const [w, h] = sizeOf(s), color = CAT[s.cat].color, sig = s.cat + w + h;
+  if (!s.marker) {
+    s.disp = s.pos.slice();
+    s.marker = L.marker(s.disp, { riseOnHover: true, keyboard: true, title: "" }).addTo(map);
+    s.marker.on("click", () => select(s.mmsi));
+    s.marker.bindTooltip("", { direction: "top", className: "stip", offset: [0, -h / 2 - 4] });
+    s.trailLine = L.polyline([], { color, weight: 2, opacity: .45, lineCap: "round" }).addTo(trailLayer);
+  }
+  if (s.sig !== sig) {
+    s.sig = sig;
+    s.marker.setIcon(L.divIcon({ className: "ship-wrap", iconSize: [w, h], iconAnchor: [w / 2, h / 2],
+      html: `<div class="ship">${shipSVG(s.cat, color, s.mmsi % 97)}</div><span class="ring"></span>` }));
+    s.marker.setTooltipContent(esc(s.name || "Vessel " + s.mmsi)); s.tipName = s.name;
+    s.trailLine.setStyle({ color });
+    s.el = null;
+  }
+  if (s.tipName !== s.name) { s.marker.setTooltipContent(esc(s.name || "Vessel " + s.mmsi) + (s.dest ? ` <span style="color:#8ba3b3">→ ${esc(s.dest)}</span>` : "")); s.tipName = s.name; }
+  const el = s.marker.getElement();
+  if (el) {
+    s.el = el.querySelector(".ship");
+    if (s.head != null) { const d = ((s.head - s.rot) % 360 + 540) % 360 - 180; s.rot += d; s.el.style.setProperty("--r", s.rot + "deg"); }
+    s.el.classList.toggle("moving", s.sog > 0.5);
+    el.classList.toggle("sel", selected === s.mmsi);
+  }
+  s.trailLine.setLatLngs(s.trail);
+}
+function clearShips() {
+  for (const s of ships.values()) { s.marker && s.marker.remove(); s.trailLine && s.trailLine.remove(); }
+  ships.clear(); selected = null; everHeard = false; dirty = true;
+  for (const el of cards.values()) el.remove(); cards.clear();
+  $("detail").innerHTML = "";
+}
+
+/* ---------- animation loop: dead reckoning between reports ---------- */
+function frame() {
+  const now = Date.now();
+  for (const s of ships.values()) {
+    if (!s.marker) continue;
+    let t = s.pos;
+    if (s.sog > 0.5 && s.cog != null) t = move(s.pos, s.cog, s.sog * 0.514444 * Math.min((now - s.base) / 1000, 600));
+    s.disp[0] += (t[0] - s.disp[0]) * .12; s.disp[1] += (t[1] - s.disp[1]) * .12;
+    s.marker.setLatLng(s.disp);
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- UI rendering ---------- */
+let dirty = true, cards = new Map();
+function visible() {
+  const q = query.toLowerCase();
+  return [...ships.values()].filter(s => s.pos && (!filter.size || filter.has(s.cat)) &&
+    (!q || (s.name || "").toLowerCase().includes(q) || (s.dest || "").toLowerCase().includes(q) || String(s.mmsi).includes(q)))
+    .sort((a, b) => dist(a.disp || a.pos, [harbour.lat, harbour.lon]) - dist(b.disp || b.pos, [harbour.lat, harbour.lon]));
+}
+function render(force) {
+  if (!dirty && !force) return;
+  dirty = false;
+  const all = [...ships.values()].filter(s => s.pos), list = visible();
+  // stats chips
+  const counts = {}; all.forEach(s => counts[s.cat] = (counts[s.cat] || 0) + 1);
+  $("stats").innerHTML = `<span class="chip"><b>${all.length}</b> ships</span>` + Object.keys(CAT).filter(k => counts[k])
+    .map(k => `<button class="chip ${filter.size && !filter.has(k) ? "off" : ""}" data-cat="${k}" style="--c:${CAT[k].color}"><i></i><b>${counts[k]}</b> ${CAT[k].label}</button>`).join("");
+  // keyed cards
+  const keep = new Set();
+  list.forEach((s, i) => {
+    keep.add(s.mmsi);
+    let el = cards.get(s.mmsi);
+    if (!el) { el = document.createElement("button"); el.className = "card"; el.dataset.id = s.mmsi; cards.set(s.mmsi, el); }
+    const c = CAT[s.cat], f = flagOf(s.mmsi), km = dist(s.disp || s.pos, [harbour.lat, harbour.lon]);
+    const html = `<span class="ic">${shipSVG(s.cat, c.color, s.mmsi % 97).replace('class="wake"', 'class="x"')}</span>
+      <span class="t"><span class="n">${f ? f.emoji + " " : ""}${esc(s.name || "Vessel " + s.mmsi)}</span><span class="s">${c.kind}${s.dest ? " · to " + esc(s.dest) : ""}</span></span>
+      <span class="v"><b>${s.sog != null ? s.sog.toFixed(1) + " kn" : "-"}</b>${km.toFixed(1)} km</span>`;
+    if (el._h !== html) { el.innerHTML = html; el._h = html; }
+    el.style.setProperty("--c", c.color);
+    el.classList.toggle("sel", selected === s.mmsi);
+    if ($("list").children[i] !== el) $("list").insertBefore(el, $("list").children[i] || null);
+  });
+  for (const [id, el] of cards) if (!keep.has(id)) { el.remove(); cards.delete(id); }
+  const emp = $("empty");
+  if (!list.length) {
+    emp.hidden = false;
+    emp.textContent = all.length ? "No ships match your search or filter." : demo ? "Starting demo…" : live ? "Listening for ships near " + harbour.name + "…" : "Connecting to the ship feed…";
+  } else emp.hidden = true;
+  if (selected) detail();
+  // header pill
+  const p = $("pill");
+  p.className = "pill " + (demo ? "demo" : live ? "live" : ws ? "connecting" : "off");
+  p.lastChild.textContent = demo ? "Demo, not real" : live ? "Live" : "Connecting";
+}
+function detail() {
+  const s = ships.get(selected), box = $("detail");
+  if (!s) { box.innerHTML = ""; return; }
+  const c = CAT[s.cat], f = flagOf(s.mmsi), now = Date.now();
+  const eta = s.eta ? `${s.eta.Day} ${MON[(s.eta.Month || 1) - 1]} ${String(s.eta.Hour).padStart(2, "0")}:${String(s.eta.Minute).padStart(2, "0")} UTC` : null;
+  const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  const head = `<div class="big">${shipSVG(s.cat, c.color, s.mmsi % 97)}</div>
+    <div><div class="kind">${c.kind}</div><h2>${esc(s.name || "Vessel " + s.mmsi)}${demo ? '<span class="tag">demo</span>' : ""}</h2>
+    <div class="dest">${s.dest ? "Heading to <b>" + esc(s.dest) + "</b>" : "Destination not broadcast"}</div></div>`;
+  const facts = `${row("Speed", s.sog != null ? s.sog.toFixed(1) + " knots" : "unknown")}${row("Heading", s.head != null ? Math.round(s.head) + "°" : "unknown")}
+    ${row("Status", s.nav != null ? NAV[s.nav] || "Other" : "unknown")}${row("Flag", f ? f.emoji + " " + f.code : "unknown")}
+    ${row("Size", s.len ? Math.round(s.len) + " × " + Math.round(s.beam) + " m" : "unknown")}${row("From port", dist(s.disp || s.pos, [harbour.lat, harbour.lon]).toFixed(1) + " km")}
+    ${eta ? row("ETA", eta) : ""}${s.draught ? row("Draught", s.draught + " m") : ""}${row("MMSI", s.mmsi)}${s.imo ? row("IMO", s.imo) : ""}
+    ${row("Last heard", ago((now - s.seen) / 1000))}`;
+  if (!box.firstChild) {
+    box.innerHTML = '<div class="detail"><div class="hd"></div><dl></dl><button class="x" data-close aria-label="Close">×</button></div>';
+    box._hh = box._ff = null;
+  }
+  const d = box.firstChild; d.style.setProperty("--c", c.color);
+  if (box._hh !== head) { d.querySelector(".hd").innerHTML = head; box._hh = head; }
+  if (box._ff !== facts) { d.querySelector("dl").innerHTML = facts; box._ff = facts; }
+}
+function select(id) {
+  selected = id === selected ? null : id;
+  for (const s of ships.values()) s.marker && s.marker.getElement() && s.marker.getElement().classList.toggle("sel", s.mmsi === selected);
+  $("detail").innerHTML = ""; dirty = true;
+  const s = ships.get(selected);
+  if (s) { map.flyTo(s.disp || s.pos, Math.max(map.getZoom(), 12), { duration: .9 }); if (innerWidth <= 820) $("panel").classList.remove("min"); }
+  render(true);
+}
+
+/* ---------- notices ---------- */
+function notice(html, actions) {
+  const n = $("notice");
+  n.innerHTML = `<span>${html}</span>` + actions.map((a, i) => `<button data-act="${i}">${a[0]}</button>`).join("");
+  n._a = actions; n.hidden = false;
+}
+function resetNotice() {
+  clearTimeout(noticeTimer); $("notice").hidden = true;
+  if (demo) return;
+  noticeTimer = setTimeout(() => {
+    if (!demo && !ships.size && !noticeDismissed) {
+      notice(live ? `No ships heard near <b>${esc(harbour.name)}</b> yet. This feed relies on volunteer receivers, so some ports have no coverage.`
+                  : "Can't reach the ship feed right now.",
+        [["Try Oslo", () => pick("oslo")], ["Show demo", () => setDemo(true)], ["Dismiss", () => { noticeDismissed = true; $("notice").hidden = true; }]]);
+    }
+  }, 25000);
+}
+function pick(id) { const h = ALL.find(x => x.id === id); if (h) setHarbour(h, true); }
+
+/* ---------- live feed ---------- */
+function connect() {
+  const my = ++gen;
+  if (ws) { try { ws.close(); } catch (e) {} }
+  live = false;
+  let sock;
+  try { sock = new WebSocket("wss://ais.openwaters.io/v1/stream"); } catch (e) { return; }
+  ws = sock;
+  sock.onopen = () => { if (my !== gen) return; retry = 1000; sock.send(JSON.stringify({ type: "subscribe", bbox: area, snapshot: true })); };
+  sock.onmessage = ev => {
+    if (my !== gen || demo) return;
+    let e; try { e = JSON.parse(ev.data); } catch (x) { return; }
+    if (e.type === "event") apply(e);
+    else if (e.type === "ack" || e.type === "welcome") { live = true; dirty = true; }
+  };
+  sock.onclose = () => {
+    if (my !== gen) return;
+    live = false; dirty = true;
+    setTimeout(() => { if (my === gen && !demo) connect(); }, retry); retry = Math.min(retry * 2, 60000);
+  };
+  sock.onerror = () => {};
+}
+
+/* ---------- demo ---------- */
+let demoTimer = null, sim = [];
+function startDemo() {
+  clearInterval(demoTimer); gen++; if (ws) { try { ws.close(); } catch (e) {} } live = false;
+  const P = [harbour.lat, harbour.lon];
+  const spec = [
+    ["SAMPLE STAR", 80, "SINGAPORE", [-.02, -.22], 80, 11.5, 245, 40, 419000101],
+    ["SAMPLE DAWN", 71, "COLOMBO", [.14, -.15], 120, 14.2, 280, 36, 563000202],
+    ["SAMPLE PEARL", 60, "KOCHI", [-.12, -.1], 70, 17.8, 220, 32, 636000303],
+    ["SAMPLE WAVE", 30, "LOCAL", [.06, -.07], 200, 4.5, 80, 14, 419000404],
+    ["SAMPLE TUG 1", 52, "PORT", [.015, -.03], 60, 6.2, 40, 10, 419000505],
+    ["SAMPLE ORCA", 72, "DUBAI", [-.2, .05], 330, 12.4, 255, 38, 538000606],
+    ["SAMPLE ANCHOR", 81, "AT ANCHOR", [.2, -.2], 0, 0, 230, 44, 351000707],
+    ["SAMPLE BREEZE", 36, "MORMUGAO", [-.1, -.28], 40, 6.8, 40, 12, 477000808]
+  ];
+  sim = spec.map(([name, type, dest, off, cog, sog, len, w, mmsi]) => ({ name, type, dest, pos: [P[0] + off[0], P[1] + off[1]], cog, sog, len, w, mmsi }));
+  const tick = first => {
+    sim.forEach(v => {
+      if (v.sog > 0) {
+        v.pos = move(v.pos, v.cog, v.sog * 0.514444 * 2);
+        v.cog = (v.cog + (Math.random() - .5) * 3 + 360) % 360;
+        if (dist(v.pos, P) > 45) v.cog = (Math.atan2((P[1] - v.pos[1]) * Math.cos(rad(P[0])), P[0] - v.pos[0]) * 180 / Math.PI + 360) % 360;
+      }
+      if (first) apply({ mmsi: v.mmsi, msg_type: "ShipStaticData", source: "demo", message: { Name: v.name, Type: v.type, Destination: v.dest, Dimension: { A: v.len * .6, B: v.len * .4, C: v.w / 2, D: v.w / 2 }, Eta: { Month: 12, Day: 18, Hour: 6, Minute: 30 } } });
+      apply({ mmsi: v.mmsi, msg_type: "PositionReport", source: "demo", lat: v.pos[0], lon: v.pos[1], time: new Date().toISOString(),
+        message: { Sog: v.sog, Cog: v.cog, TrueHeading: Math.round(v.cog), NavigationalStatus: v.sog ? 0 : 1 } });
+    });
+  };
+  tick(true); demoTimer = setInterval(() => tick(false), 2000);
+}
+function setDemo(on) {
+  demo = on; $("demoBtn").setAttribute("aria-pressed", on);
+  clearInterval(demoTimer); clearShips();
+  $("sub").textContent = (on ? "Demo ships near " : "Live vessels near ") + harbour.name;
+  resetNotice();
+  if (on) startDemo(); else connect();
+  render(true);
+}
+
+/* ---------- events ---------- */
+$("harbour").onchange = e => pick(e.target.value);
+$("here").onclick = () => {
+  const c = map.getCenter();
+  setHarbour({ id: "custom", name: "Custom area", lat: +c.lat.toFixed(3), lon: +c.lng.toFixed(3), custom: true }, false);
+  $("harbour").value = "custom";
+};
+$("demoBtn").onclick = () => setDemo(!demo);
+$("q").oninput = e => { query = e.target.value.trim(); dirty = true; render(true); };
+$("stats").onclick = e => {
+  const b = e.target.closest("[data-cat]"); if (!b) return;
+  filter.has(b.dataset.cat) ? filter.delete(b.dataset.cat) : filter.add(b.dataset.cat); render(true);
+};
+$("list").onclick = e => { const b = e.target.closest(".card"); if (b) select(+b.dataset.id); };
+$("detail").onclick = e => { if (e.target.closest("[data-close]")) select(selected); };
+$("notice").onclick = e => { const b = e.target.closest("[data-act]"); if (b) $("notice")._a[+b.dataset.act][1](); };
+$("handle").onclick = () => $("panel").classList.toggle("min");
+document.addEventListener("keydown", e => { if (e.key === "Escape" && selected) select(selected); });
+map.on("click", () => { if (selected) select(selected); });
+
+/* ---------- start ---------- */
+fillSelect(); setScale();
+const startId = location.hash.slice(1);
+if (innerWidth <= 820) $("panel").classList.add("min");
+setHarbour(ALL.find(h => h.id === startId) || ALL[0], false);
+if (new URLSearchParams(location.search).has("demo")) setDemo(true);
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, s] of ships) if (!demo && s.seen && now - s.seen > 30 * 60000) { s.marker && s.marker.remove(); s.trailLine && s.trailLine.remove(); ships.delete(id); dirty = true; }
+  dirty = true; render();
+}, 1000);
+requestAnimationFrame(frame);
+})();

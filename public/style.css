@@ -1,0 +1,115 @@
+:root{--bg:#071521;--ink:#e8f1f6;--dim:#8ba3b3;--line:rgba(255,255,255,.09);--glass:rgba(9,24,38,.74);--accent:#5eead4;--r:16px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#app,#map{position:absolute;inset:0}
+#map{background:#0b2236}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--accent)}
+.glass{background:var(--glass);backdrop-filter:blur(16px) saturate(1.2);-webkit-backdrop-filter:blur(16px) saturate(1.2);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 10px 40px rgba(0,0,0,.4)}
+
+/* header */
+.top{position:absolute;z-index:1000;left:14px;top:14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 14px;max-width:calc(100% - 28px - 360px);animation:rise .6s cubic-bezier(.2,.8,.2,1) both}
+.brand{display:flex;align-items:center;gap:10px}
+.brand h1{font-size:16px;margin:0;letter-spacing:.2px}
+.brand p{margin:0;font-size:12px;color:var(--dim)}
+.controls{display:flex;gap:8px;flex-wrap:wrap}
+select,.controls button,.card,.chip,#q{border:1px solid var(--line);background:rgba(255,255,255,.05);border-radius:10px}
+select{padding:7px 10px;min-width:150px;color-scheme:dark}
+.controls button{padding:7px 12px;transition:background .2s,transform .15s}
+.controls button:hover,.chip:hover,.card:hover{background:rgba(255,255,255,.11)}
+.controls button:active{transform:scale(.96)}
+.controls button[aria-pressed=true]{background:var(--accent);color:#04312c;border-color:var(--accent);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:7px;font-size:12px;padding:4px 10px;border-radius:99px;background:rgba(255,255,255,.07);margin-left:auto}
+.pill i{width:8px;height:8px;border-radius:50%;background:#facc15;animation:pulse 1.6s infinite}
+.pill.live i{background:#4ade80}.pill.off i{background:#f87171}.pill.demo i{background:#c084fc}
+
+/* side panel */
+#panel{position:absolute;z-index:1000;right:14px;top:14px;bottom:14px;width:346px;display:flex;flex-direction:column;gap:10px;padding:12px;animation:slide .6s cubic-bezier(.2,.8,.2,1) both}
+.handle{display:none}
+.stats{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;font-size:12px;transition:background .2s,opacity .2s}
+.chip b{font-variant-numeric:tabular-nums}
+.chip i{width:9px;height:9px;border-radius:3px;background:var(--c,#fff)}
+.chip.off{opacity:.4}
+#q{padding:8px 10px;width:100%}
+#q::placeholder{color:var(--dim)}
+.list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:2px;scrollbar-width:thin}
+.card{display:flex;gap:10px;align-items:center;text-align:left;padding:8px 10px;width:100%;animation:fade .4s both;transition:background .2s,border-color .2s}
+.card.sel{border-color:var(--c);background:rgba(255,255,255,.12)}
+.card .ic{width:20px;height:42px;flex:none;display:grid;place-items:center}
+.card .ic svg{height:40px;width:auto;transform:rotate(0deg)}
+.card .t{min-width:0;flex:1}
+.card .n,.card .s{display:block}
+.card .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .s{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .v{text-align:right;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.card .v b{display:block;color:var(--ink);font-size:13px}
+.empty{color:var(--dim);margin:6px 2px}
+footer{font-size:11px;color:var(--dim);line-height:1.4}
+
+/* detail */
+.detail{border:1px solid var(--c);border-radius:14px;padding:12px;background:linear-gradient(160deg,rgba(255,255,255,.1),rgba(255,255,255,.03));animation:pop .35s cubic-bezier(.2,.9,.3,1.2) both;position:relative}
+.detail .hd{display:flex;gap:12px;align-items:center}
+.detail .big{width:54px;height:110px;flex:none;display:grid;place-items:center;background:radial-gradient(circle at 50% 60%,rgba(94,234,212,.18),transparent 70%);border-radius:12px}
+.detail .big svg{height:96px;width:auto;overflow:visible;animation:bob 4s ease-in-out infinite}
+.detail h2{font-size:17px;margin:0;line-height:1.2}
+.detail .kind{color:var(--c);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+.detail .dest{margin-top:6px;font-size:13px}
+.detail .dest b{color:var(--accent)}
+.detail dl{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:12px 0 0}
+.detail dt{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px}
+.detail dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.detail .x{position:absolute;right:8px;top:6px;border:0;background:none;font-size:20px;color:var(--dim)}
+.tag{display:inline-block;font-size:10px;padding:1px 7px;border-radius:99px;background:#7c3aed;color:#fff;margin-left:6px;vertical-align:middle}
+
+/* notice */
+.notice{position:absolute;z-index:1000;left:50%;bottom:22px;transform:translateX(-50%);padding:12px 16px;max-width:min(520px,calc(100% - 400px));animation:rise .5s both;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.notice[hidden]{display:none}
+.notice button{border:1px solid var(--accent);background:none;color:var(--accent);border-radius:10px;padding:5px 11px}
+.notice button:hover{background:rgba(94,234,212,.15)}
+
+/* map ships */
+.ship-wrap{background:none;border:0}
+.ship{position:absolute;inset:0;transform:rotate(var(--r,0deg)) scale(var(--k,1));transition:transform .7s ease;filter:drop-shadow(0 3px 3px rgba(0,0,0,.6))}
+.ship svg{display:block;width:100%;height:100%;overflow:visible}
+.wake,.bow{opacity:0;transform-box:fill-box}
+.wake{transform-origin:50% 0}
+.moving .wake{opacity:1;animation:wake 2.4s ease-in-out infinite}
+.moving .bow{opacity:1;animation:bow 1.8s ease-in-out infinite}
+.ring{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;border:2px solid var(--accent);display:none;pointer-events:none}
+.ship-wrap.sel .ring{display:block;animation:ring 1.6s ease-out infinite}
+.ship-wrap.sel{z-index:900!important}
+.port-dot{background:none;border:0}
+.port-dot span{display:block;width:14px;height:14px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 0 rgba(94,234,212,.6);animation:portp 2.4s infinite}
+.stip{background:rgba(7,21,33,.92);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:none;padding:3px 8px;font-size:12px}
+.stip:before{display:none}
+.leaflet-control-zoom a{background:var(--glass)!important;color:var(--ink)!important;border-color:var(--line)!important;backdrop-filter:blur(10px)}
+.leaflet-control-attribution{display:none}
+.leaflet-bottom.leaflet-left{margin-bottom:6px}
+
+@keyframes rise{from{opacity:0;transform:translateY(-14px)}to{opacity:1;transform:none}}
+@keyframes slide{from{opacity:0;transform:translateX(30px)}to{opacity:1;transform:none}}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes pop{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+@keyframes pulse{50%{opacity:.35}}
+@keyframes bob{50%{transform:translateY(-4px)}}
+@keyframes wake{0%,100%{opacity:.55;transform:scaleY(1)}50%{opacity:.25;transform:scaleY(1.25)}}
+@keyframes bow{0%,100%{opacity:.8}50%{opacity:.35}}
+@keyframes ring{from{transform:scale(.5);opacity:.9}to{transform:scale(1.35);opacity:0}}
+@keyframes portp{70%{box-shadow:0 0 0 18px rgba(94,234,212,0)}100%{box-shadow:0 0 0 0 rgba(94,234,212,0)}}
+
+@media(max-width:820px){
+  .top{max-width:calc(100% - 28px);right:14px;gap:8px;padding:8px 10px}
+  .brand p{display:none}
+  .controls{flex:1 1 100%}
+  .controls button{flex:1}
+  select{min-width:0;flex:1 1 100%}
+  .pill{margin-left:0}
+  #panel{left:8px;right:8px;top:auto;bottom:8px;width:auto;height:46vh;transition:height .35s ease;animation:rise .6s both}
+  #panel.min{height:92px;overflow:hidden}
+  .handle{display:block;align-self:center;width:44px;height:5px;padding:0;border:0;border-radius:9px;background:rgba(255,255,255,.3);flex:none;margin:-2px 0 2px}
+  .notice{bottom:calc(46vh + 22px);max-width:calc(100% - 28px)}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

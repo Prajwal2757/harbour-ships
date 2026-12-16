@@ -1,0 +1,11 @@
+{
+  "name": "harbour-ships",
+  "version": "1.0.0",
+  "description": "Live ships near any harbour on an animated map",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "dev": "python3 -m http.server 8000 --directory public",
+    "deploy": "wrangler deploy"
+  }
+}
