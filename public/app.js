@@ -677,6 +677,7 @@ function applyTheme(force) {
   if (window.Ships3D && Ships3D.ready) Ships3D.setLighting(light.alt, light.az, t);
   $("when").innerHTML = `<span>${THEME_ICON[t]} ${t[0].toUpperCase() + t.slice(1)}${t !== auto ? " (manual)" : ""}</span><span>🕒 ${localClock(harbour, ms)} local</span>`;
   $("when").title = `The sun is ${Math.abs(sun.alt).toFixed(0)}° ${sun.alt >= 0 ? "above" : "below"} the horizon at ${harbour.name}`;
+  $("infoTxt").textContent = THEME_ICON[t] + " " + localClock(harbour, ms);
   $("themeBtn").innerHTML = "<b>" + { auto: "🌓", day: "☀️", night: "🌙" }[themeMode] + "</b><small>" + { auto: "Auto", day: "Day", night: "Night" }[themeMode] + "</small>";
   drawSky(ms, sun, t);
 }
@@ -710,9 +711,13 @@ function renderPorts(q) {
       return `<button role="option" data-id="${h.id}" class="${h.id === harbour.id ? "cur" : ""}"><span>${a > 6 ? "☀️" : a > -6 ? "🌅" : "🌙"}</span><span class="nm">${esc(h.name)}</span><span class="tm">${localClock(h, ms)}</span></button>`; }).join("") : "";
   }).join("") || '<p class="empty">No port matches.</p>';
 }
+const POPS = [["ports", "portBtn"], ["infoPop", "infoBtn"], ["toolsPop", "toolsBtn"]];
+function closePops(except) { POPS.forEach(([p, b]) => { if (p !== except) { $(p).hidden = true; $(b).setAttribute("aria-expanded", false); } }); }
+function togglePop(p, b) { const on = $(p).hidden; closePops(on ? p : null); $(p).hidden = !on; $(b).setAttribute("aria-expanded", on); if (on && p === "infoPop") applyTheme(); }
 function openPorts(on) {
-  const p = $("ports"); p.hidden = !on; $("portBtn").setAttribute("aria-expanded", on);
-  if (on) { $("pq").value = ""; renderPorts(""); $("pq").focus(); }
+  if (!on) { closePops(); return; }
+  closePops("ports"); $("ports").hidden = false; $("portBtn").setAttribute("aria-expanded", true);
+  $("pq").value = ""; renderPorts(""); $("pq").focus();
 }
 let wgen = 0;
 const wxIcon = (c, day) => c === 0 ? (day ? "☀️" : "🌙") : c <= 2 ? "🌤️" : c === 3 ? "☁️" : c <= 48 ? "🌫️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "🌨️" : c <= 82 ? "🌧️" : c <= 86 ? "🌨️" : "⛈️";
@@ -755,7 +760,11 @@ $("harbour").onchange = e => pick(e.target.value);
 $("portBtn").onclick = () => openPorts($("ports").hidden);
 $("pq").oninput = e => renderPorts(e.target.value);
 $("plist").onclick = e => { const b = e.target.closest("[data-id]"); if (b) { openPorts(false); pick(b.dataset.id); } };
-document.addEventListener("pointerdown", e => { if (!$("ports").hidden && !e.target.closest("#ports,#portBtn")) openPorts(false); });
+$("infoBtn").onclick = () => togglePop("infoPop", "infoBtn");
+$("toolsBtn").onclick = () => togglePop("toolsPop", "toolsBtn");
+$("toolsPop").addEventListener("click", e => { if (e.target.closest("button")) setTimeout(() => closePops(), 200); });
+document.addEventListener("pointerdown", e => { if (POPS.some(([p]) => !$(p).hidden) && !e.target.closest(".pop,.controls")) closePops(); });
+new MutationObserver(() => { $("infoBtn").dataset.state = ["live", "off", "demo"].find(k => $("pill").classList.contains(k)) || "connecting"; }).observe($("pill"), { attributes: true, attributeFilter: ["class"] });
 $("shareBtn").onclick = shareLink;
 $("replayBtn").onclick = () => replay ? exitReplay() : enterReplay();
 $("tourBtn").onclick = () => tour ? stopTour() : startTour();
@@ -835,7 +844,7 @@ $("detail").onclick = e => {
 $("detail").onchange = e => { const k = e.target.closest("[data-alertkm]"); if (k) { alertKm = +k.value; const a = alerts.get(selected); if (a) a.km = alertKm; } };
 $("notice").onclick = e => { const b = e.target.closest("[data-act]"); if (b) $("notice")._a[+b.dataset.act][1](); };
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { if (!$("help").hidden) showHelp(false); else if (!$("ports").hidden) openPorts(false); else if (tour) stopTour(); else if (replay) exitReplay(); else if (selected) select(selected); return; }
+  if (e.key === "Escape") { if (!$("help").hidden) showHelp(false); else if (POPS.some(([p]) => !$(p).hidden)) closePops(); else if (tour) stopTour(); else if (replay) exitReplay(); else if (selected) select(selected); return; }
   if (e.target.closest("input,select,textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k === "p") { e.preventDefault(); openPorts(true); } else if (k === "/") { e.preventDefault(); if ($("panel").dataset.snap === "min") setSnap("mid"); $("q").focus(); }

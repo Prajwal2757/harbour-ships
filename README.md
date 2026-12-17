@@ -15,6 +15,7 @@ It is a static website with no backend and no API key.
 ## Also new
 
 - **Night look** – ships show red and green side lights and a white masthead light at night, the port glows, and a small sky widget shows the sun or moon with sunrise and sunset times. Day, dusk and night fade into each other.
+- **Clean header** – a slim bar with the port picker plus two buttons: *Conditions* (live status, local time, weather, sun) and *Tools* (watch an area, demo). They open as small dropdowns in the same corner and close on outside tap or `Esc`.
 - **Port picker** – searchable list with the local time and a day or night icon for each port.
 - **Share links** – the URL remembers the port, selected ship, theme, flat/3D and type filters. Use the *Share* button to copy it.
 - **Filters and saved ships** – filter by type or *Moving*, and star ships to keep them at the top of the list.
