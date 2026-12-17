@@ -171,7 +171,15 @@ const WaterLayer = L.GridLayer.extend({
         x.drawImage(img, 0, 0, 256, 256);
         const d = x.getImageData(0, 0, 256, 256), p = d.data;
         for (let i = 0; i < p.length; i += 4) { const water = p[i + 2] - p[i] > 25 && p[i + 2] > 150; p[i] = p[i + 1] = p[i + 2] = 255; p[i + 3] = water ? 255 : 0; }
-        x.putImageData(d, 0, 0); tile._mask = m; tile._ctx = tile.getContext("2d"); waterTiles.add(tile);
+        x.putImageData(d, 0, 0); tile._mask = m; tile._ctx = tile.getContext("2d");
+        // shallow water: blur the sea mask, so the sea close to land is easy to find, and tint it turquoise
+        const q1 = document.createElement("canvas"); q1.width = q1.height = 64; q1.getContext("2d").drawImage(m, 0, 0, 64, 64);
+        const q2 = document.createElement("canvas"); q2.width = q2.height = 32; q2.getContext("2d").drawImage(q1, 0, 0, 32, 32);
+        const sh = document.createElement("canvas"); sh.width = sh.height = 256; const sc = sh.getContext("2d");
+        sc.fillStyle = "rgba(110,225,205,.5)"; sc.fillRect(0, 0, 256, 256);
+        sc.globalCompositeOperation = "destination-out"; sc.drawImage(q2, 0, 0, 256, 256);
+        sc.globalCompositeOperation = "destination-in"; sc.drawImage(m, 0, 0);
+        tile._shore = sh; waterTiles.add(tile);
       } catch (e) { /* tile not readable: no waves here */ }
       done(null, tile);
     };
@@ -182,34 +190,81 @@ const WaterLayer = L.GridLayer.extend({
 });
 map.createPane("waves"); map.getPane("waves").style.zIndex = 250; map.getPane("waves").style.pointerEvents = "none";
 new WaterLayer({ pane: "waves", tileSize: 256, maxZoom: 18, keepBuffer: 1 }).on("tileunload", e => waterTiles.delete(e.tile)).addTo(map);
-const WAVE = { c: [150, 215, 255], crest: .17, base: .03 };
-const WAVE_PALETTE = { day: { c: [255, 255, 255], crest: .42, base: .05 }, dusk: { c: [255, 205, 170], crest: .26, base: .04 }, night: { c: [150, 215, 255], crest: .17, base: .03 } };
+/* Water is lit like a real surface: a height field of directional waves gives a slope at every pixel; the slope is shaded by the sun
+   (or moon) for light and dark sides, glints where the surface mirrors the light, and whitecaps on the highest crests. */
+const WAVE_PALETTE = {
+  day:   { lt: [225, 243, 255], dk: [8, 48, 92],  sp: [255, 250, 232], shade: .5,  spec: .95, foam: .5 },
+  dusk:  { lt: [255, 190, 150], dk: [34, 18, 66], sp: [255, 168, 104], shade: .4,  spec: .5,  foam: .22 },
+  night: { lt: [120, 168, 230], dk: [2, 8, 26],   sp: [205, 222, 255], shade: .38, spec: .6,  foam: .1 }
+};
+const cloneP = p => ({ lt: p.lt.slice(), dk: p.dk.slice(), sp: p.sp.slice(), shade: p.shade, spec: p.spec, foam: p.foam });
+const WAVE = cloneP(WAVE_PALETTE.night);
 let WAVE_GOAL = WAVE_PALETTE.night;
-const SEA = { vx: 3, vy: 1, k: 1 }; // wave drift (pattern px/s) and strength; set from the real wind and wave height when known
-const WN = 128, wpat = document.createElement("canvas"); wpat.width = wpat.height = WN;
+const SEA = { vx: 3, vy: 1, k: 1, sp: 5 }; // direction the waves travel (screen px), strength from wave height, speed from wind
+const sunVec = (alt, az) => ({ x: Math.sin(rad(az)) * Math.cos(rad(alt)), y: -Math.cos(rad(az)) * Math.cos(rad(alt)), z: Math.sin(rad(alt)) });
+let SUNL = sunVec(38, 300), SUNGOAL = SUNL;
+function setSunLight(alt, az) { SUNGOAL = sunVec(Math.max(alt, 12), az); }
+const WN = innerWidth <= 820 ? 128 : 176, wpat = document.createElement("canvas"); wpat.width = wpat.height = WN;
 const wctx = wpat.getContext("2d"), wimg = wctx.createImageData(WN, WN);
-const WV = [[6, 2, .8], [-2, 8, -.6], [4, -6, 1.0]], WT = 2 * Math.PI / WN;
-const wsx = WV.map(() => new Float32Array(WN)), wcx = WV.map(() => new Float32Array(WN)), wsy = WV.map(() => new Float32Array(WN)), wcy = WV.map(() => new Float32Array(WN));
-let wox = 0, woy = 0;
-function drawWaves(t, dt) {
-  wox = (wox + SEA.vx * dt) % WN; woy = (woy + SEA.vy * dt) % WN;
-  WV.forEach((w, k) => { for (let i = 0; i < WN; i++) {
-    const a = WT * w[0] * (i - wox) + w[2] * t, b = WT * w[1] * (i - woy);
-    wsx[k][i] = Math.sin(a); wcx[k][i] = Math.cos(a); wsy[k][i] = Math.sin(b); wcy[k][i] = Math.cos(b);
-  } });
-  const kk = still ? 1 : .04; // ease towards the current theme's colours so day and night fade into each other
-  for (let i = 0; i < 3; i++) WAVE.c[i] += (WAVE_GOAL.c[i] - WAVE.c[i]) * kk;
-  WAVE.crest += (WAVE_GOAL.crest - WAVE.crest) * kk; WAVE.base += (WAVE_GOAL.base - WAVE.base) * kk;
-  const D = wimg.data, [r, g, b] = WAVE.c, cr = WAVE.crest * SEA.k;
+const NZ = (() => { // soft tileable noise that breaks up the whitecaps
+  const g = 18, r = Array.from({ length: g * g }, () => Math.random()), n = new Float32Array(WN * WN);
   for (let y = 0; y < WN; y++) for (let x = 0; x < WN; x++) {
-    let v = 0; for (let k = 0; k < 3; k++) v += wsx[k][x] * wcy[k][y] + wcx[k][x] * wsy[k][y];
-    v /= 3; const e = clamp((v - .15) / .8, 0, 1), crest = e * e * (3 - 2 * e), o = (y * WN + x) * 4;
-    D[o] = r; D[o + 1] = g; D[o + 2] = b; D[o + 3] = Math.min(255, (WAVE.base * (v + 1) + cr * crest) * 255);
+    const fx = x / WN * g, fy = y / WN * g, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0, sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+    const v = (i, j) => r[((j % g) * g) + (i % g)];
+    n[y * WN + x] = (v(x0, y0) * (1 - sx) + v(x0 + 1, y0) * sx) * (1 - sy) + (v(x0, y0 + 1) * (1 - sx) + v(x0 + 1, y0 + 1) * sx) * sy;
+  }
+  return n;
+})();
+let WVS = [], nox = 0, noy = 0;
+function buildWaves() { // wave crests line up across the wind; wave numbers are whole cycles per tile so the pattern tiles without seams
+  const p0 = Math.atan2(SEA.vy, SEA.vx), M = [3, 4, 6, 9, 13, 19], O = [0, -26, 24, -48, 44, 8];
+  WVS = M.map((m, i) => {
+    const a = p0 + rad(O[i]); let kx = Math.round(m * Math.cos(a)), ky = Math.round(m * Math.sin(a)); if (!kx && !ky) kx = 1;
+    const km = Math.hypot(kx, ky);
+    return { kx, ky, A: Math.pow(km, -1.6), km, xs: new Float32Array(WN), xc: new Float32Array(WN), ys: new Float32Array(WN), yc: new Float32Array(WN) };
+  });
+  const tot = WVS.reduce((q, w) => q + w.A, 0); WVS.forEach(w => { w.A /= tot; });
+}
+buildWaves();
+const sm = t => t * t * (3 - 2 * t);
+function drawWaves(t, dt) {
+  const kk = still ? 1 : .04; // ease towards the current theme's colours so day and night fade into each other
+  for (const key of ["lt", "dk", "sp"]) for (let i = 0; i < 3; i++) WAVE[key][i] += (WAVE_GOAL[key][i] - WAVE[key][i]) * kk;
+  for (const key of ["shade", "spec", "foam"]) WAVE[key] += (WAVE_GOAL[key] - WAVE[key]) * kk;
+  SUNL = { x: SUNL.x + (SUNGOAL.x - SUNL.x) * kk, y: SUNL.y + (SUNGOAL.y - SUNL.y) * kk, z: SUNL.z + (SUNGOAL.z - SUNL.z) * kk };
+  const ln = Math.hypot(SUNL.x, SUNL.y, SUNL.z) || 1, Lx = SUNL.x / ln, Ly = SUNL.y / ln, Lz = SUNL.z / ln;
+  let hx_ = Lx, hy_ = Ly, hz_ = Lz + 1; const hn = Math.hypot(hx_, hy_, hz_) || 1; hx_ /= hn; hy_ /= hn; hz_ /= hn; // half vector between light and the viewer above
+  const TW = 2 * Math.PI / WN, speed = .3 + .05 * SEA.sp;
+  nox = (nox + SEA.vx * dt * .6 + WN) % WN; noy = (noy + SEA.vy * dt * .6 + WN) % WN;
+  const ox = Math.floor(nox), oy = Math.floor(noy);
+  for (const w of WVS) { const ph = speed * Math.sqrt(w.km) * t; for (let i = 0; i < WN; i++) {
+    const ax = w.kx * TW * i - ph, ay = w.ky * TW * i;
+    w.xs[i] = Math.sin(ax); w.xc[i] = Math.cos(ax); w.ys[i] = Math.sin(ay); w.yc[i] = Math.cos(ay);
+  } }
+  const G = 4.2 * Math.pow(SEA.k, .8) * TW, D = wimg.data, { lt, dk, sp, shade, spec, foam } = WAVE, foamK = foam * (.45 + .55 * clamp(SEA.k - .6, 0, 1));
+  const n = WVS.length;
+  for (let y = 0; y < WN; y++) for (let x = 0; x < WN; x++) {
+    let h = 0, gx = 0, gy = 0;
+    for (let k = 0; k < n; k++) { const w = WVS[k], s = w.xs[x] * w.yc[y] + w.xc[x] * w.ys[y], c = w.xc[x] * w.yc[y] - w.xs[x] * w.ys[y]; h += w.A * s; gx += w.A * w.kx * c; gy += w.A * w.ky * c; }
+    const nx = -gx * G, ny = -gy * G, inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
+    const b = (nx * Lx + ny * Ly + Lz) * inv - Lz;                 // lighter on the side facing the light, darker on the far side
+    let sH = Math.max(0, (nx * hx_ + ny * hy_ + hz_) * inv); const s2 = sH * sH, s4 = s2 * s2, s8 = s4 * s4, s16 = s8 * s8, s32 = s16 * s16, s64 = s32 * s32;
+    const s128 = s64 * s64, gl = clamp((s128 * 1.1 + s16 * s4 * .05) * spec, 0, 1);    // glints where the surface mirrors the light
+    const f = sm(clamp((h - .42) / .3, 0, 1)) * (.35 + .65 * NZ[((y + oy) % WN) * WN + ((x + ox) % WN)]) * foamK; // whitecaps on tall crests
+    const c1 = b >= 0 ? lt : dk, a1 = clamp(Math.abs(b) * 1.5 * shade, 0, .42);
+    let A = a1, R = c1[0] * a1, Gc = c1[1] * a1, B = c1[2] * a1;
+    A = f + A * (1 - f); R = 255 * f + R * (1 - f); Gc = 255 * f + Gc * (1 - f); B = 255 * f + B * (1 - f);
+    R = sp[0] * gl + R * (1 - gl); Gc = sp[1] * gl + Gc * (1 - gl); B = sp[2] * gl + B * (1 - gl); A = gl + A * (1 - gl);
+    const o = (y * WN + x) * 4, ia = A > .001 ? 1 / A : 0;
+    D[o] = R * ia; D[o + 1] = Gc * ia; D[o + 2] = B * ia; D[o + 3] = A * 255;
   }
   wctx.putImageData(wimg, 0, 0);
+  const lap = .5 + .22 * Math.sin(t * .8);                          // shallow water along the coast laps in and out slowly
   for (const tile of waterTiles) {
     const c = tile._ctx; c.globalCompositeOperation = "copy"; c.drawImage(wpat, 0, 0, 256, 256);
     c.globalCompositeOperation = "destination-in"; c.drawImage(tile._mask, 0, 0);
+    c.globalCompositeOperation = "source-over";
+    if (tile._shore) { c.globalAlpha = lap * (WAVE_GOAL === WAVE_PALETTE.night ? .55 : 1); c.drawImage(tile._shore, 0, 0); c.globalAlpha = 1; }
   }
 }
 let lastWave = 0; const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -367,7 +422,7 @@ function frame() {
     if (f && f.disp) { const d = map.latLngToContainerPoint(f.disp).subtract(map.getSize().divideBy(2)); if (Math.abs(d.x) + Math.abs(d.y) > 1.5) map.panBy(d, { animate: false }); }
     else following = null;
   }
-  if (now - lastWave > 40 && (!still || !lastWave)) { drawWaves(now / 1000, lastWave ? Math.min((now - lastWave) / 1000, .2) : 0); lastWave = now; }
+  if (now - lastWave > 50 && (!still || !lastWave)) { drawWaves(now / 1000, lastWave ? Math.min((now - lastWave) / 1000, .2) : 0); lastWave = now; }
   if (mode3d) render3d(now);
   requestAnimationFrame(frame);
 }
@@ -675,6 +730,7 @@ function applyTheme(force) {
   if (t !== theme || force) { theme = t; document.documentElement.dataset.theme = t; WAVE_GOAL = WAVE_PALETTE[t]; }
   const light = t === "night" ? { alt: 38, az: 300 } : { alt: Math.max(sun.alt, t === "dusk" ? 10 : 25), az: sun.az };
   if (window.Ships3D && Ships3D.ready) Ships3D.setLighting(light.alt, light.az, t);
+  setSunLight(light.alt, light.az);
   $("when").innerHTML = `<span>${THEME_ICON[t]} ${t[0].toUpperCase() + t.slice(1)}${t !== auto ? " (manual)" : ""}</span><span>🕒 ${localClock(harbour, ms)} local</span>`;
   $("when").title = `The sun is ${Math.abs(sun.alt).toFixed(0)}° ${sun.alt >= 0 ? "above" : "below"} the horizon at ${harbour.name}`;
   $("infoTxt").textContent = THEME_ICON[t] + " " + localClock(harbour, ms);
@@ -731,7 +787,7 @@ async function loadWeather() {
     if (my !== wgen || !w || !w.current) return;
     const c = w.current, kn = c.wind_speed_10m, dir = c.wind_direction_10m, wave = m && m.current ? m.current.wave_height : null;
     const brg = rad((dir + 180) % 360), sp = 2 + kn * .7; // waves travel downwind
-    SEA.vx = Math.sin(brg) * sp; SEA.vy = -Math.cos(brg) * sp; SEA.k = clamp(.7 + (wave != null ? wave : kn / 14) * .45, .7, 1.7);
+    SEA.vx = Math.sin(brg) * sp; SEA.vy = -Math.cos(brg) * sp; SEA.sp = sp; buildWaves(); SEA.k = clamp(.7 + (wave != null ? wave : kn / 14) * .45, .7, 1.7);
     $("wx").innerHTML = `<span>${wxIcon(c.weather_code, c.is_day)} ${Math.round(c.temperature_2m)}°C</span><span>💨 ${Math.round(kn)} kn ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(dir / 45) % 8]}</span>` +
       (wave != null ? `<span>🌊 ${wave.toFixed(1)} m</span>` : "");
     $("wx").title = "Live weather at the port. The animated waves follow this wind and wave height."; $("wx").hidden = false;
