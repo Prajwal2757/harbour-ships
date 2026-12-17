@@ -8,11 +8,21 @@ if (!T) { window.Ships3D = { ready: false, init() { return false; } }; return; }
 const TILT = 40 * Math.PI / 180, COS = Math.cos(TILT), SIN = Math.sin(TILT);
 const rad = d => d * Math.PI / 180, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 let renderer, scene, camera, sun, hemi, W = 1, H = 1, ready = false, enabled = true;
-let shadowOpacity = .5, shadowDX = 0, shadowDZ = 0, frameNo = 0;
+let lightsLevel = 0, shadowOpacity = .5, shadowDX = 0, shadowDZ = 0, frameNo = 0;
 const models = new Map(), matCache = new Map();
 const BOXG = new T.BoxGeometry(1, 1, 1), CYLG = new T.CylinderGeometry(1, 1, 1, 12);
 const BOXC = [0xf87171, 0xfbbf24, 0x60a5fa, 0x34d399, 0xe2e8f0, 0xfb923c];
 const WIN = 0x0b1b2b;
+const glowTex = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d");
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(.25, "rgba(255,255,255,.45)"); r.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new T.CanvasTexture(c); })();
+function navLight(g, color, x, y, z, size) { // a small glowing lamp: a bright core plus a soft additive halo
+  const core = new T.Mesh(new T.SphereGeometry(size * .35, 6, 6), new T.MeshBasicMaterial({ color }));
+  core.position.set(x, y, z); g.add(core);
+  const halo = new T.Sprite(new T.SpriteMaterial({ map: glowTex, color, transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
+  halo.scale.set(size * 3.2, size * 3.2, 1); halo.position.set(x, y, z); g.add(halo);
+  g.userData.lamps.push(core, halo);
+}
 
 function mat(color, o) {
   const k = color + (o ? JSON.stringify(o) : "");
@@ -76,6 +86,7 @@ function tri(parent, pts, color) {
 
 function build(cat, color, seed) {
   const g = new T.Group(), { w, h } = SPEC[cat], shape = hullShape(w);
+  g.userData.lamps = [];
   slab(g, shape, h * .38, 0, 0x6b1d1d, .985);                                  // dark lower hull
   slab(g, shape, h * .62, h * .38, cat === "passenger" ? 0xf8fafc : color, 1); // coloured hull
   slab(g, shape, h * .02, h, cat === "passenger" ? 0xc9b287 : 0x4b5563, .9);   // deck
@@ -95,6 +106,7 @@ function build(cat, color, seed) {
       }
       box(g, .24, .16, .07, 0, y0, .31, 0xf8fafc); box(g, .242, .014, .072, 0, y0 + .1, .31, WIN);
       cyl(g, .02, .06, 0, y0 + .16, .36, color);
+      [-.22, .0].forEach(z => { box(g, .006, .17, .006, -.13, y0 + .06, z, 0xfacc15); box(g, .27, .006, .006, 0, y0 + .15, z, 0xfacc15); box(g, .006, .17, .006, .13, y0 + .06, z, 0xfacc15); });
       break;
     case "passenger":
       box(g, .26, .05, .7, 0, y0, 0, 0xf8fafc); box(g, .23, .05, .56, 0, y0 + .05, .02, 0xffffff); box(g, .19, .045, .4, 0, y0 + .1, 0, 0xf1f5f9);
@@ -118,19 +130,23 @@ function build(cat, color, seed) {
     default:
       box(g, .18, .09, .1, 0, y0, .28, 0xe2e8f0); box(g, .15, .03, .26, 0, y0, -.1, 0x374151); cyl(g, .02, .06, 0, y0 + .09, .32, 0x6b7280);
   }
+  const top = cat === "pleasure" ? y0 + .5 : cat === "cargo" ? y0 + .2 : y0 + .17, ls = cat === "tug" || cat === "pleasure" || cat === "fishing" ? .05 : .035;
+  navLight(g, 0xff3b30, -w * .46, y0 + .01, -.08, ls);   // port side, red
+  navLight(g, 0x22e06b, w * .46, y0 + .01, -.08, ls);    // starboard side, green
+  navLight(g, 0xffffff, 0, top, cat === "pleasure" ? -.12 : .3, ls * 1.1); // masthead, white
   return g;
 }
 
 function makeModel(it) {
   const { w } = SPEC[it.cat];
   const outer = new T.Group(), roll = new T.Group();
-  roll.add(build(it.cat, it.color, it.seed)); outer.add(roll);
+  const body = build(it.cat, it.color, it.seed); roll.add(body); outer.add(roll);
   const shadow = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2; shadow.scale.set(w * 2.8, 1.25, 1); shadow.position.y = .001; shadow.renderOrder = 1; outer.add(shadow);
   const wake = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: wakeTex, transparent: true, depthWrite: false }));
   wake.rotation.x = -Math.PI / 2; wake.position.set(0, .002, 1.2); wake.scale.set(w * 2.8, 1.4, 1); wake.renderOrder = 2; outer.add(wake);
   scene.add(outer);
-  return { key: it.cat + it.color, outer, roll, shadow, wake, w, yaw: -rad(it.yaw), ph: it.seed * 1.7, last: frameNo };
+  return { key: it.cat + it.color, outer, roll, lamps: body.userData.lamps, shadow, wake, w, yaw: -rad(it.yaw), ph: it.seed * 1.7, last: frameNo };
 }
 function dispose(m) { scene.remove(m.outer); m.outer.traverse(o => { if (o.isMesh && (o.geometry === undefined ? false : o.geometry !== BOXG && o.geometry !== CYLG)) o.geometry.dispose(); }); }
 
@@ -171,6 +187,7 @@ function setLighting(alt, az, theme) {
     dusk:  [0xffa65e, .9, 0xc9a0c4, 0x3a2f4d, .7, .42],
     night: [0x9db9ff, .6, 0x5f7fbf, 0x101b33, .75, .22]
   }[theme] || [0xffffff, 1, 0xffffff, 0x445566, .8, .4];
+  lightsLevel = theme === "night" ? 1 : theme === "dusk" ? .55 : 0;
   sun.color.set(P[0]); sun.intensity = P[1]; hemi.color.set(P[2]); hemi.groundColor.set(P[3]); hemi.intensity = P[4]; shadowOpacity = P[5];
   const len = clamp(.05 / Math.tan(rad(clamp(alt, 15, 80))), .02, .16);
   shadowDX = -Math.sin(z) * len; shadowDZ = Math.cos(z) * len;
@@ -192,6 +209,7 @@ function render(items, t, sea) {
     const c = Math.cos(m.yaw), s = Math.sin(m.yaw);
     m.shadow.position.x = shadowDX * c - shadowDZ * s; m.shadow.position.z = shadowDX * s + shadowDZ * c;
     m.shadow.material.opacity = shadowOpacity;
+    const lit = lightsLevel > 0; for (const l of m.lamps) { l.visible = lit; if (lit && l.material.opacity !== undefined && l.isSprite) l.material.opacity = lightsLevel * (.8 + .2 * Math.sin(t * 3 + m.ph)); }
     m.roll.rotation.z = Math.sin(t * 1.3 + m.ph) * .05 * amp;
     m.roll.rotation.x = Math.sin(t * 1.05 + m.ph * 1.7) * .025 * amp;
     m.roll.position.y = Math.sin(t * 1.7 + m.ph) * .005 * amp;

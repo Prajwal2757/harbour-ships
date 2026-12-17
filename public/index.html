@@ -7,6 +7,9 @@
 <meta name="description" content="Watch real ships move near a harbour. Pick a port, tap a ship, see its name, type, destination and speed.">
 <meta name="theme-color" content="#071521">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Harbour Ships">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -21,35 +24,74 @@
     </div>
     <div class="controls">
       <label class="sr" for="harbour">Harbour</label>
-      <select id="harbour"></select>
+      <select id="harbour" class="sr" tabindex="-1" aria-hidden="true"></select>
+      <button id="portBtn" class="portbtn" aria-haspopup="listbox" aria-expanded="false" title="Choose a harbour (P)"><span id="portName">Port</span><i>▾</i></button>
       <button id="here" title="Watch the area at the centre of the map">Watch this area</button>
-      <button id="demoBtn" aria-pressed="false">Demo</button>
-      <button id="view3d" aria-pressed="false" title="Switch between 3D and flat ships">3D</button>
-      <button id="themeBtn" title="Day or night look: automatic follows the sun at the port">Theme: Auto</button>
+      <button id="demoBtn" aria-pressed="false" title="Show sample ships">Demo</button>
     </div>
     <div class="status">
       <span id="pill" class="pill connecting"><i></i><span>Connecting</span></span>
       <span id="when" class="info"></span>
       <span id="wx" class="info" hidden></span>
+      <div id="sky" class="sky" aria-label="Sun and moon position"></div>
     </div>
   </header>
 
-  <aside id="panel" class="glass">
+  <div id="ports" class="glass pop" hidden role="dialog" aria-label="Choose a harbour">
+    <input id="pq" type="search" placeholder="Search ports" aria-label="Search ports" autocomplete="off">
+    <div id="plist" class="plist" role="listbox"></div>
+  </div>
+
+  <div class="fabs" role="toolbar" aria-label="Map tools">
+    <button id="view3d" class="fab" aria-pressed="false" title="3D or flat ships (3)"><b>3D</b><small>Ships</small></button>
+    <button id="themeBtn" class="fab" title="Day or night look: Auto follows the sun at the port (T)"><b>🌓</b><small>Auto</small></button>
+    <button id="replayBtn" class="fab" aria-pressed="false" title="Replay the last few hours (R)"><b>⏪</b><small>Replay</small></button>
+    <button id="tourBtn" class="fab" aria-pressed="false" title="Auto tour of ships (G)"><b>🎬</b><small>Tour</small></button>
+    <button id="shareBtn" class="fab" title="Copy a link to this view (S)"><b>🔗</b><small>Share</small></button>
+    <button id="helpBtn" class="fab" title="Help and shortcuts (?)"><b>?</b><small>Help</small></button>
+  </div>
+
+  <div id="replay" class="glass replay" hidden>
+    <button id="rpPlay" aria-label="Play or pause">▶</button>
+    <input id="rpSlide" type="range" min="0" max="1000" value="1000" aria-label="Replay position">
+    <span id="rpLabel">live</span>
+    <select id="rpSpeed" aria-label="Replay speed"><option value="5">5×</option><option value="30">30×</option><option value="60" selected>60×</option><option value="240">240×</option></select>
+    <button id="rpLive">Back to live</button>
+  </div>
+
+  <aside id="panel" class="glass" data-snap="mid">
     <button id="handle" class="handle" aria-label="Show or hide the ship list"></button>
     <div id="stats" class="stats"></div>
     <input id="q" type="search" placeholder="Search name, destination or MMSI" aria-label="Search ships">
+    <div id="activity" class="activity"></div>
     <div id="detail"></div>
+    <div id="skel" class="skel" hidden><i></i><i></i><i></i></div>
     <div id="list" class="list"></div>
     <p id="empty" class="empty" hidden></p>
     <footer>AIS via <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters</a> · Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, <a href="https://www.openseamap.org" target="_blank" rel="noopener">OpenSeaMap</a>, weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. Not for navigation.</footer>
   </aside>
 
-  <div id="tint"></div>
+  <div id="tint"><i class="t-night"></i><i class="t-dusk"></i><i class="t-day"></i></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="help" class="glass help" hidden role="dialog" aria-label="How to use Harbour Ships">
+    <button class="hx" data-helpclose aria-label="Close">×</button>
+    <h2>Welcome aboard ⚓</h2>
+    <ul>
+      <li><b>Pick a port</b> from the top bar. The map turns day or night to match the sun there.</li>
+      <li><b>Tap a ship</b> to see its route, speed and destination. Press <b>Follow</b> to keep it centred.</li>
+      <li><b>3D / flat</b>, <b>Replay</b> the last few hours, or start a <b>Tour</b> from the buttons on the map.</li>
+      <li>Tap the <b>★</b> on a ship to save it, and use the bell to be told when it is near the port.</li>
+      <li>No ships showing? Coverage depends on volunteer receivers. Try <b>Oslo</b> or switch on <b>Demo</b>.</li>
+    </ul>
+    <div class="keys"><kbd>P</kbd> ports <kbd>/</kbd> search <kbd>3</kbd> 3D <kbd>T</kbd> theme <kbd>F</kbd> follow <kbd>R</kbd> replay <kbd>G</kbd> tour <kbd>S</kbd> share <kbd>Esc</kbd> close</div>
+    <button class="go" data-helpclose>Got it</button>
+  </div>
   <div id="notice" class="glass notice" hidden></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="ships3d.js"></script>
 <script src="app.js"></script>
+<script>if("serviceWorker"in navigator&&/^https?:$/.test(location.protocol))addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));</script>
 </body>
 </html>

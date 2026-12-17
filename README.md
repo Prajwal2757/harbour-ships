@@ -12,6 +12,20 @@ A live, animated map of ships near a harbour. Pick a port, tap a ship, and see i
 
 It is a static website with no backend and no API key.
 
+## Also new
+
+- **Night look** – ships show red and green side lights and a white masthead light at night, the port glows, and a small sky widget shows the sun or moon with sunrise and sunset times. Day, dusk and night fade into each other.
+- **Port picker** – searchable list with the local time and a day or night icon for each port.
+- **Share links** – the URL remembers the port, selected ship, theme, flat/3D and type filters. Use the *Share* button to copy it.
+- **Filters and saved ships** – filter by type or *Moving*, and star ships to keep them at the top of the list.
+- **Ship card** – heading compass, speed bar, an arrival estimate, a proximity alert (*Alert within 5 to 50 km*), save and link buttons.
+- **Port traffic** – inbound, outbound, passing and idle counts, plus a small chart of ships in range over time.
+- **Replay** – scrub back through the last few hours of what this page has seen (the page has to stay open to record).
+- **Tour** – an auto-camera that glides from ship to ship.
+- **Mobile** – a bottom sheet you drag between small, half and full, and floating map buttons.
+- **Install as an app** – manifest, icons and an offline shell (works from https hosting such as GitHub Pages).
+- **Keyboard** – `P` ports, `/` search, `3` 3D, `T` theme, `F` follow, `R` replay, `G` tour, `S` share, `?` help.
+
 ## New in this version
 
 - **Day / night by port** – the map theme follows the real sun at the selected harbour (Los Angeles at noon is day, Mangaluru at 1 AM is night). Dusk and dawn get a warm look. The header shows local time; the *Theme* button cycles Auto, Day, Night.

@@ -67,6 +67,14 @@ function move(p, bearing, meters) {
   const b = rad(bearing);
   return [p[0] + meters * Math.cos(b) / 111320, p[1] + meters * Math.sin(b) / (111320 * Math.cos(rad(p[0])))];
 }
+function bearing(a, b) { // degrees clockwise from north, a to b
+  const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0])), x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
+const favs = new Set((() => { try { return JSON.parse(store.get("hs-favs") || "[]"); } catch (e) { return []; } })());
+let toastT = null;
+function toast(msg, ms = 2600) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms); }
 const ago = s => s < 60 ? Math.max(0, Math.round(s)) + " s ago" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
 const params = new URLSearchParams(location.search);
 const clockOff = params.get("time") ? (Date.parse(params.get("time")) - Date.now()) || 0 : 0; // ?time=2026-12-16T20:00:00Z shows another moment
@@ -176,6 +184,7 @@ map.createPane("waves"); map.getPane("waves").style.zIndex = 250; map.getPane("w
 new WaterLayer({ pane: "waves", tileSize: 256, maxZoom: 18, keepBuffer: 1 }).on("tileunload", e => waterTiles.delete(e.tile)).addTo(map);
 const WAVE = { c: [150, 215, 255], crest: .17, base: .03 };
 const WAVE_PALETTE = { day: { c: [255, 255, 255], crest: .42, base: .05 }, dusk: { c: [255, 205, 170], crest: .26, base: .04 }, night: { c: [150, 215, 255], crest: .17, base: .03 } };
+let WAVE_GOAL = WAVE_PALETTE.night;
 const SEA = { vx: 3, vy: 1, k: 1 }; // wave drift (pattern px/s) and strength; set from the real wind and wave height when known
 const WN = 128, wpat = document.createElement("canvas"); wpat.width = wpat.height = WN;
 const wctx = wpat.getContext("2d"), wimg = wctx.createImageData(WN, WN);
@@ -188,6 +197,9 @@ function drawWaves(t, dt) {
     const a = WT * w[0] * (i - wox) + w[2] * t, b = WT * w[1] * (i - woy);
     wsx[k][i] = Math.sin(a); wcx[k][i] = Math.cos(a); wsy[k][i] = Math.sin(b); wcy[k][i] = Math.cos(b);
   } });
+  const kk = still ? 1 : .04; // ease towards the current theme's colours so day and night fade into each other
+  for (let i = 0; i < 3; i++) WAVE.c[i] += (WAVE_GOAL.c[i] - WAVE.c[i]) * kk;
+  WAVE.crest += (WAVE_GOAL.crest - WAVE.crest) * kk; WAVE.base += (WAVE_GOAL.base - WAVE.base) * kk;
   const D = wimg.data, [r, g, b] = WAVE.c, cr = WAVE.crest * SEA.k;
   for (let y = 0; y < WN; y++) for (let x = 0; x < WN; x++) {
     let v = 0; for (let k = 0; k < 3; k++) v += wsx[k][x] * wcy[k][y] + wcx[k][x] * wsy[k][y];
@@ -220,7 +232,11 @@ map.on("zoom zoomend", setScale);
 /* ---------- state ---------- */
 let harbour = ALL[0], area = null, portMark = null;
 let ships = new Map(), selected = null, demo = false, filter = new Set(), query = "";
-let themeMode = "auto", mode3d = false, following = null;
+let themeMode = "auto", mode3d = false, following = null, started = false, pendingShip = null;
+let onlyMoving = false, onlyFav = false, alertKm = 10, tour = null, tourI = 0, tourFollow = null;
+const alerts = new Map(), countHist = [];
+const REC_MS = params.get("hist") ? 1000 : 15000, REC_MAX = 720; // replay keeps up to three hours at 15 s steps
+let rec = [], lastRec = 0, replay = null, lastFrame = 0;
 let ws = null, gen = 0, retry = 1000, live = false, everHeard = false, noticeTimer = null, noticeDismissed = false;
 
 /* ---------- harbour handling ---------- */
@@ -239,11 +255,32 @@ function setHarbour(h, fly) {
   portMark = L.marker(p, { icon: L.divIcon({ className: "port-dot", html: "<span></span>", iconSize: [14, 14] }), interactive: false, keyboard: false })
     .bindTooltip(h.name, { permanent: true, direction: "bottom", offset: [0, 8], className: "stip" }).addTo(map);
   if (fly) map.flyTo(p, 10.5, { duration: 1.4 }); else map.setView(p, 10.5);
-  if (!h.custom) history.replaceState(null, "", "#" + h.id);
+  $("portName").textContent = h.name; stopTour();
   resetNotice();
-  following = null; applyTheme(true); loadWeather();
+  following = null; applyTheme(true); loadWeather(); writeState();
   if (demo) startDemo(); else connect();
   render(true);
+}
+
+/* ---------- shareable state in the URL hash ---------- */
+function writeState() {
+  if (!started) return;
+  const p = [harbour.custom ? "c=" + harbour.lat + "," + harbour.lon : harbour.id];
+  if (selected) p.push("ship=" + selected);
+  if (themeMode !== "auto") p.push("theme=" + themeMode);
+  if (!mode3d && window.Ships3D && Ships3D.ready) p.push("view=2d");
+  if (filter.size) p.push("type=" + [...filter].join(","));
+  try { history.replaceState(null, "", "#" + p.join("&")); } catch (e) { /* file:// or sandbox */ }
+}
+function parseHash() {
+  const o = {};
+  location.hash.slice(1).split("&").forEach((p, i) => { if (!p) return; const k = p.indexOf("="); if (k < 0) { if (i === 0) o.port = p; } else o[p.slice(0, k)] = decodeURIComponent(p.slice(k + 1)); });
+  return o;
+}
+async function shareLink() {
+  writeState(); const url = location.href;
+  try { await navigator.clipboard.writeText(url); toast("🔗 Link copied. It opens this port" + (selected ? " and ship" : "") + "."); }
+  catch (e) { if (navigator.share) { try { await navigator.share({ title: "Harbour Ships", url }); } catch (x) { /* cancelled */ } } else window.prompt("Copy this link", url); }
 }
 
 /* ---------- ship records ---------- */
@@ -276,6 +313,7 @@ function apply(e) {
     }
   }
   if (s.pos) upsert(s);
+  if (pendingShip && pendingShip === s.mmsi && s.pos) { pendingShip = null; select(s.mmsi); }
   dirty = true;
 }
 function upsert(s) {
@@ -306,6 +344,7 @@ function upsert(s) {
   s.trailLine.setLatLngs(s.trail);
 }
 function clearShips() {
+  rec = []; if (replay) exitReplay(); alerts.clear(); countHist.length = 0;
   for (const s of ships.values()) { s.marker && s.marker.remove(); s.trailLine && s.trailLine.remove(); }
   routeLayer.clearLayers(); R = null; ships.clear(); selected = null; everHeard = false; dirty = true;
   for (const el of cards.values()) el.remove(); cards.clear();
@@ -314,9 +353,10 @@ function clearShips() {
 
 /* ---------- animation loop: dead reckoning between reports ---------- */
 function frame() {
-  const now = Date.now();
+  const now = Date.now(), dt = lastFrame ? Math.min((now - lastFrame) / 1000, .25) : 0; lastFrame = now;
+  if (replay) stepReplay(now, dt); else record(now);
   for (const s of ships.values()) {
-    if (!s.marker) continue;
+    if (!s.marker || replay) continue;
     let t = s.pos;
     if (s.sog > 0.5 && s.cog != null) t = move(s.pos, s.cog, s.sog * 0.514444 * Math.min((now - s.base) / 1000, 600));
     s.disp[0] += (t[0] - s.disp[0]) * .12; s.disp[1] += (t[1] - s.disp[1]) * .12;
@@ -332,13 +372,67 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
+/* ---------- replay of the last few hours ---------- */
+function record(now) {
+  if (now - lastRec < REC_MS) return; lastRec = now;
+  const p = {}; let n = 0;
+  for (const s of ships.values()) if (s.marker && s.disp) { p[s.mmsi] = [s.disp[0], s.disp[1]]; n++; }
+  if (n) { rec.push({ t: now, p }); if (rec.length > REC_MAX) rec.shift(); }
+}
+const fmtSpan = ms => { const m = Math.round(ms / 60000); return m < 1 ? Math.max(1, Math.round(ms / 1000)) + " s" : m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " m"; };
+function stepReplay(now, dt) {
+  const r = replay; if (!r) return;
+  if (r.playing) r.t += dt * 1000 * r.speed;
+  if (r.t >= now - 800) { exitReplay(); toast("Back to live"); return; }
+  r.t = Math.max(r.t, rec[0].t);
+  let i = 0; while (i < rec.length - 2 && rec[i + 1].t <= r.t) i++;
+  const A = rec[i], B = rec[i + 1] || A, f = B.t > A.t ? clamp((r.t - A.t) / (B.t - A.t), 0, 1) : 0;
+  for (const s of ships.values()) {
+    if (!s.marker) continue;
+    const a = A.p[s.mmsi], b = B.p[s.mmsi] || a, el = s.marker.getElement();
+    s.gone = !a; if (el) el.classList.toggle("gone", s.gone);
+    if (a) { s.disp[0] = a[0] + (b[0] - a[0]) * f; s.disp[1] = a[1] + (b[1] - a[1]) * f; s.marker.setLatLng(s.disp); }
+  }
+  $("rpSlide").value = Math.round((r.t - rec[0].t) / Math.max(1, now - rec[0].t) * 1000);
+  $("rpLabel").textContent = "−" + fmtSpan(now - r.t);
+  $("rpPlay").textContent = r.playing ? "⏸" : "▶";
+}
+function enterReplay() {
+  if (rec.length < 2) { toast("Not enough history yet. Keep the page open for a minute."); return; }
+  stopTour(); following = null;
+  replay = { t: rec[0].t, playing: true, speed: +$("rpSpeed").value };
+  $("replay").hidden = false; $("replayBtn").setAttribute("aria-pressed", true); trailLayer.remove();
+  toast("Replaying the last " + fmtSpan(Date.now() - rec[0].t));
+}
+function exitReplay() {
+  if (!replay) return; replay = null;
+  $("replay").hidden = true; $("replayBtn").setAttribute("aria-pressed", false); trailLayer.addTo(map);
+  for (const s of ships.values()) { s.gone = false; const el = s.marker && s.marker.getElement(); if (el) el.classList.remove("gone"); }
+}
+
+/* ---------- auto tour ---------- */
+function tourStep() {
+  const list = [...ships.values()].filter(s => s.marker && s.pos && !s.gone);
+  if (!list.length) { stopTour(); toast("No ships to tour yet"); return; }
+  const moving = list.filter(s => (s.sog || 0) > .5), pool = moving.length ? moving : list, s = pool[tourI++ % pool.length];
+  if (selected !== s.mmsi) select(s.mmsi);
+  following = null; clearTimeout(tourFollow);
+  tourFollow = setTimeout(() => { if (tour && selected === s.mmsi) { following = s.mmsi; dirty = true; } }, 1300);
+}
+function startTour() {
+  if (tour) return; if (replay) exitReplay();
+  tour = setInterval(tourStep, 9000); $("tourBtn").setAttribute("aria-pressed", true);
+  toast("🎬 Tour on · tap the map or press G to stop"); tourStep();
+}
+function stopTour() { if (!tour) return; clearInterval(tour); tour = null; clearTimeout(tourFollow); $("tourBtn").setAttribute("aria-pressed", false); }
+
 /* ---------- UI rendering ---------- */
 let dirty = true, cards = new Map();
 function visible() {
   const q = query.toLowerCase();
-  return [...ships.values()].filter(s => s.pos && (!filter.size || filter.has(s.cat)) &&
+  return [...ships.values()].filter(s => s.pos && (!filter.size || filter.has(s.cat)) && (!onlyMoving || (s.sog || 0) > .5) && (!onlyFav || favs.has(s.mmsi)) &&
     (!q || (s.name || "").toLowerCase().includes(q) || (s.dest || "").toLowerCase().includes(q) || String(s.mmsi).includes(q)))
-    .sort((a, b) => dist(a.disp || a.pos, [harbour.lat, harbour.lon]) - dist(b.disp || b.pos, [harbour.lat, harbour.lon]));
+    .sort((a, b) => (favs.has(b.mmsi) - favs.has(a.mmsi)) || dist(a.disp || a.pos, [harbour.lat, harbour.lon]) - dist(b.disp || b.pos, [harbour.lat, harbour.lon]));
 }
 function render(force) {
   if (!dirty && !force) return;
@@ -346,8 +440,11 @@ function render(force) {
   const all = [...ships.values()].filter(s => s.pos), list = visible();
   // stats chips
   const counts = {}; all.forEach(s => counts[s.cat] = (counts[s.cat] || 0) + 1);
-  $("stats").innerHTML = `<span class="chip"><b>${all.length}</b> ships</span>` + Object.keys(CAT).filter(k => counts[k])
-    .map(k => `<button class="chip ${filter.size && !filter.has(k) ? "off" : ""}" data-cat="${k}" style="--c:${CAT[k].color}"><i></i><b>${counts[k]}</b> ${CAT[k].label}</button>`).join("");
+  const statsHtml = `<span class="chip"><b>${all.length}</b> ships</span>` + Object.keys(CAT).filter(k => counts[k])
+    .map(k => `<button class="chip ${filter.size && !filter.has(k) ? "off" : ""}" data-cat="${k}" style="--c:${CAT[k].color}"><i></i><b>${counts[k]}</b> ${CAT[k].label}</button>`).join("") +
+    `<button class="chip ${onlyMoving ? "act" : ""}" data-flt="moving" title="Only ships under way">⚡ Moving</button>` +
+    (favs.size ? `<button class="chip ${onlyFav ? "act" : ""}" data-flt="fav" title="Only saved ships">★ Saved</button>` : "");
+  if ($("stats")._h !== statsHtml) { $("stats").innerHTML = statsHtml; $("stats")._h = statsHtml; }
   // keyed cards
   const keep = new Set();
   list.forEach((s, i) => {
@@ -357,23 +454,48 @@ function render(force) {
     const c = CAT[s.cat], f = flagOf(s.mmsi), km = dist(s.disp || s.pos, [harbour.lat, harbour.lon]);
     const html = `<span class="ic">${shipSVG(s.cat, c.color, s.mmsi % 97).replace('class="wake"', 'class="x"')}</span>
       <span class="t"><span class="n">${f ? f.emoji + " " : ""}${esc(s.name || "Vessel " + s.mmsi)}</span><span class="s">${c.kind}${s.dest ? " · to " + esc(s.dest) : ""}</span></span>
-      <span class="v"><b>${s.sog != null ? s.sog.toFixed(1) + " kn" : "-"}</b>${km.toFixed(1)} km</span>`;
+      <span class="v"><b>${s.sog != null ? s.sog.toFixed(1) + " kn" : "-"}</b>${km.toFixed(1)} km</span>
+      <span class="fav ${favs.has(s.mmsi) ? "on" : ""}" data-fav="${s.mmsi}" role="button" aria-label="Save this ship" aria-pressed="${favs.has(s.mmsi)}">${favs.has(s.mmsi) ? "★" : "☆"}</span>`;
     if (el._h !== html) { el.innerHTML = html; el._h = html; }
     el.style.setProperty("--c", c.color);
-    el.classList.toggle("sel", selected === s.mmsi);
+    el.classList.toggle("sel", selected === s.mmsi); el.classList.toggle("isfav", favs.has(s.mmsi));
     if ($("list").children[i] !== el) $("list").insertBefore(el, $("list").children[i] || null);
   });
   for (const [id, el] of cards) if (!keep.has(id)) { el.remove(); cards.delete(id); }
   const emp = $("empty");
+  $("skel").hidden = !(!all.length && !demo && $("notice").hidden);
   if (!list.length) {
     emp.hidden = false;
-    emp.textContent = all.length ? "No ships match your search or filter." : demo ? "Starting demo…" : live ? "Listening for ships near " + harbour.name + "…" : "Connecting to the ship feed…";
+    emp.innerHTML = all.length ? '<span class="big">🔎</span>No ships match your search or filter.' : demo ? '<span class="big">⚓</span>Starting demo…'
+      : live ? `<span class="big">🌊</span>Listening for ships near ${esc(harbour.name)}…<br><small>Coverage depends on volunteer receivers. Try Oslo or Demo.</small>` : '<span class="big">📡</span>Connecting to the ship feed…';
   } else emp.hidden = true;
+  renderActivity(all);
+  $("panel").classList.toggle("has-sel", !!selected);
   if (selected) { detail(); drawRoute(ships.get(selected)); }
   // header pill
   const p = $("pill");
   p.className = "pill " + (demo ? "demo" : live ? "live" : ws ? "connecting" : "off");
   p.lastChild.textContent = demo ? "Demo, not real" : live ? "Live" : "Connecting";
+}
+function flow(s) {
+  if ((s.sog || 0) < .7) return "idle";
+  const c = s.cog != null ? s.cog : s.head; if (c == null) return "idle";
+  const d = Math.abs(((c - bearing(s.disp || s.pos, [harbour.lat, harbour.lon])) % 360 + 540) % 360 - 180);
+  return d < 70 ? "in" : d > 110 ? "out" : "pass";
+}
+function renderActivity(all) {
+  const el = $("activity"); if (!all.length) { el.innerHTML = ""; el._h = ""; return; }
+  const c = { in: 0, out: 0, pass: 0, idle: 0 }; all.forEach(s => c[flow(s)]++);
+  const col = { in: "var(--accent)", out: "#fb923c", pass: "#a78bfa", idle: "#64748b" };
+  const bar = Object.keys(c).filter(k => c[k]).map(k => `<i style="flex:${c[k]};background:${col[k]}"></i>`).join("");
+  let spark = "";
+  if (countHist.length >= 2) {
+    const mx = Math.max(...countHist.map(p => p.n), 1), pts = countHist.map((p, i) => `${(i / (countHist.length - 1) * 200).toFixed(1)},${(27 - p.n / mx * 23).toFixed(1)}`).join(" ");
+    spark = `<svg viewBox="0 0 200 30" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
+      <div class="row"><span>Ships in range, last ${fmtSpan(Date.now() - countHist[0].t)}</span><span>now ${all.length}</span></div>`;
+  }
+  const html = `<div class="row"><span>Port traffic</span><span>↘ ${c.in} in · ↗ ${c.out} out · ↔ ${c.pass} passing · ⚓ ${c.idle} idle</span></div><div class="bar">${bar}</div>${spark}`;
+  if (el._h !== html) { el.innerHTML = html; el._h = html; }
 }
 function detail() {
   const s = ships.get(selected), box = $("detail");
@@ -395,12 +517,27 @@ function detail() {
     ${eta ? row("ETA", eta) : ""}${destRow}${s.draught ? row("Draught", s.draught + " m") : ""}${row("MMSI", s.mmsi)}${s.imo ? row("IMO", s.imo) : ""}
     ${row("Last heard", ago((now - s.seen) / 1000))}`;
   if (!box.firstChild) {
-    box.innerHTML = '<div class="detail"><div class="hd"></div><dl></dl><button class="follow" data-follow aria-pressed="false">◎ Follow this ship</button><p class="note"><b style="color:var(--c)">Solid line</b>: where it has been (GPS positions). <b>Dotted white</b>: one hour ahead on its current course. <b style="color:#5eead4">Teal dashes</b>: straight line to its destination port, not the shipping lane.</p><button class="x" data-close aria-label="Close">×</button></div>';
-    box._hh = box._ff = null;
+    box.innerHTML = '<div class="detail"><div class="hd"></div><dl></dl><div class="gauges"></div><div class="tools"></div><button class="follow" data-follow aria-pressed="false">◎ Follow this ship</button><p class="note"><b style="color:var(--c)">Solid line</b>: where it has been (GPS positions). <b>Dotted white</b>: one hour ahead on its current course. <b style="color:#5eead4">Teal dashes</b>: straight line to its destination port, not the shipping lane.</p><button class="x" data-close aria-label="Close">×</button></div>';
+    box._hh = box._ff = box._gg = box._tt = null;
   }
   const d = box.firstChild; d.style.setProperty("--c", c.color);
   if (box._hh !== head) { d.querySelector(".hd").innerHTML = head; box._hh = head; }
   if (box._ff !== facts) { d.querySelector("dl").innerHTML = facts; box._ff = facts; }
+  const hd = s.head != null ? s.head : s.cog != null ? s.cog : 0, sp = s.sog != null ? s.sog : 0;
+  let arr = "";
+  if (s.destPort && sp > .5) { const hrs = dist(s.disp || s.pos, [s.destPort.lat, s.destPort.lon]) / (sp * 1.852); arr = `<div>Arrives at ${esc(s.destPort.name)} in about <b>${hrs < 1 ? Math.round(hrs * 60) + " min" : hrs < 48 ? hrs.toFixed(1) + " h" : Math.round(hrs / 24) + " days"}</b></div><small style="color:var(--dim)">straight-line estimate</small>`; }
+  const gg = `<svg viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Heading ${Math.round(hd)} degrees"><circle cx="32" cy="32" r="29" fill="none" stroke="var(--line)" stroke-width="2"/><text x="32" y="11" text-anchor="middle" font-size="9" fill="var(--dim)">N</text>
+      <g transform="rotate(${hd.toFixed(0)} 32 32)"><path d="M32 14 L39 40 L32 35 L25 40Z" fill="var(--c)"/></g></svg>
+    <div class="arr"><div><b>${sp.toFixed(1)}</b> knots</div><div style="height:6px;border-radius:9px;background:var(--fill2);margin:5px 0 7px;overflow:hidden"><i style="display:block;height:100%;width:${clamp(sp / 25 * 100, 2, 100)}%;background:var(--c)"></i></div>${arr}</div>`;
+  if (box._gg !== gg) { d.querySelector(".gauges").innerHTML = gg; box._gg = gg; }
+  const fv = favs.has(s.mmsi), al = alerts.get(s.mmsi), tk = fv + "|" + !!al + "|" + (al ? al.km : alertKm);
+  if (box._tt !== tk) {
+    d.querySelector(".tools").innerHTML = `<button class="alert favb ${fv ? "on" : ""}" data-fav="${s.mmsi}" aria-pressed="${fv}">${fv ? "★ Saved" : "☆ Save"}</button>
+      <button class="alert" data-alert aria-pressed="${!!al}">🔔 Alert within</button>
+      <select data-alertkm aria-label="Alert distance">${[5, 10, 25, 50].map(k => `<option value="${k}" ${k === (al ? al.km : alertKm) ? "selected" : ""}>${k} km</option>`).join("")}</select>
+      <button class="alert" data-shipshare>🔗 Link</button>`;
+    box._tt = tk;
+  }
   const fb = d.querySelector("[data-follow]"), fo = following === s.mmsi;
   fb.setAttribute("aria-pressed", fo); fb.textContent = fo ? "◎ Following · tap to stop" : "◎ Follow this ship";
 }
@@ -444,8 +581,8 @@ function select(id) {
   $("detail").innerHTML = ""; dirty = true;
   const s = ships.get(selected);
   if (!s) { routeLayer.clearLayers(); R = null; } else { fetchTrack(s); drawRoute(s); }
-  if (s) { map.flyTo(s.disp || s.pos, Math.max(map.getZoom(), 12), { duration: .9 }); if (innerWidth <= 820) $("panel").classList.remove("min"); }
-  render(true);
+  if (s) { map.flyTo(s.disp || s.pos, Math.max(map.getZoom(), 12), { duration: .9 }); if (innerWidth <= 820 && $("panel").dataset.snap === "min") setSnap("mid"); }
+  writeState(); render(true);
 }
 
 /* ---------- notices ---------- */
@@ -535,12 +672,47 @@ function applyTheme(force) {
   const ms = nowT(), sun = sunPos(harbour.lat, harbour.lon, ms);
   const auto = sun.alt > 6 ? "day" : sun.alt > -6 ? "dusk" : "night";
   const t = themeMode === "auto" ? auto : themeMode;
-  if (t !== theme || force) { theme = t; document.documentElement.dataset.theme = t; Object.assign(WAVE, WAVE_PALETTE[t]); }
+  if (t !== theme || force) { theme = t; document.documentElement.dataset.theme = t; WAVE_GOAL = WAVE_PALETTE[t]; }
   const light = t === "night" ? { alt: 38, az: 300 } : { alt: Math.max(sun.alt, t === "dusk" ? 10 : 25), az: sun.az };
   if (window.Ships3D && Ships3D.ready) Ships3D.setLighting(light.alt, light.az, t);
   $("when").innerHTML = `<span>${THEME_ICON[t]} ${t[0].toUpperCase() + t.slice(1)}${t !== auto ? " (manual)" : ""}</span><span>🕒 ${localClock(harbour, ms)} local</span>`;
   $("when").title = `The sun is ${Math.abs(sun.alt).toFixed(0)}° ${sun.alt >= 0 ? "above" : "below"} the horizon at ${harbour.name}`;
-  $("themeBtn").textContent = "Theme: " + { auto: "Auto", day: "Day", night: "Night" }[themeMode];
+  $("themeBtn").innerHTML = "<b>" + { auto: "🌓", day: "☀️", night: "🌙" }[themeMode] + "</b><small>" + { auto: "Auto", day: "Day", night: "Night" }[themeMode] + "</small>";
+  drawSky(ms, sun, t);
+}
+let skyCache = { key: "", v: null };
+function sunTimes(h, ms) {
+  const key = h.lat + "," + h.lon + ":" + Math.floor(ms / 60000); if (skyCache.key === key) return skyCache.v;
+  const step = 360000, rises = [], sets = []; let a0 = sunPos(h.lat, h.lon, ms - 24 * 3600000).alt;
+  for (let t = ms - 24 * 3600000 + step; t <= ms + 36 * 3600000; t += step) { const a = sunPos(h.lat, h.lon, t).alt; if (a0 <= 0 && a > 0) rises.push(t); else if (a0 > 0 && a <= 0) sets.push(t); a0 = a; }
+  const v = { rises, sets }; skyCache = { key, v }; return v;
+}
+function drawSky(ms, sun, t) {
+  const el = $("sky"), { rises, sets } = sunTimes(harbour, ms);
+  const pr = rises.filter(x => x <= ms).pop(), nr = rises.find(x => x > ms), ps = sets.filter(x => x <= ms).pop(), ns = sets.find(x => x > ms);
+  const day = sun.alt > 0; let f = .5;
+  if (day && pr && ns) f = (ms - pr) / (ns - pr); else if (!day && ps && nr) f = (ms - ps) / (nr - ps);
+  f = clamp(f, 0, 1); const x = (1 - f) ** 2 * 8 + 2 * (1 - f) * f * 66 + f * f * 124, y = (1 - f) ** 2 * 34 + 2 * (1 - f) * f * -14 + f * f * 34;
+  const stars = day ? "" : [[22, 12], [44, 6], [70, 10], [96, 5], [112, 14], [58, 18]].map(([a, b], i) => `<circle cx="${a}" cy="${b}" r="1" fill="#fff" opacity=".7"><animate attributeName="opacity" values=".2;.9;.2" dur="${2 + i * .4}s" repeatCount="indefinite"/></circle>`).join("");
+  const body = day ? `<circle cx="${x}" cy="${y}" r="9" fill="#fbbf24" opacity=".25"/><circle cx="${x}" cy="${y}" r="5" fill="#fbbf24"/>`
+    : `<mask id="mm"><rect width="140" height="44" fill="#fff"/><circle cx="${x + 2.6}" cy="${y - 1.4}" r="4.4" fill="#000"/></mask><circle cx="${x}" cy="${y}" r="5" fill="#e8eefc" mask="url(#mm)"/>`;
+  const tm = v => v ? localClock(harbour, v) : "–";
+  const html = `<svg width="132" height="40" viewBox="0 0 132 40" aria-hidden="true">${stars}<path d="M8 34 Q66 -14 124 34" fill="none" stroke="var(--dim)" stroke-width="1" stroke-dasharray="3 3" opacity=".6"/><line x1="2" y1="34" x2="130" y2="34" stroke="var(--line)"/>${body}</svg>
+    <span title="Next sunrise and sunset at ${esc(harbour.name)}">↑ ${tm(nr)}<br>↓ ${tm(ns)}</span>`;
+  if (el._h !== html) { el.innerHTML = html; el._h = html; }
+}
+/* ---------- port picker ---------- */
+function renderPorts(q) {
+  q = (q || "").toLowerCase(); const ms = nowT();
+  $("plist").innerHTML = HARBOURS.map(([g, l]) => {
+    const items = l.filter(h => !q || h.name.toLowerCase().includes(q) || g.toLowerCase().includes(q));
+    return items.length ? `<h4>${g}</h4>` + items.map(h => { const a = sunPos(h.lat, h.lon, ms).alt;
+      return `<button role="option" data-id="${h.id}" class="${h.id === harbour.id ? "cur" : ""}"><span>${a > 6 ? "☀️" : a > -6 ? "🌅" : "🌙"}</span><span class="nm">${esc(h.name)}</span><span class="tm">${localClock(h, ms)}</span></button>`; }).join("") : "";
+  }).join("") || '<p class="empty">No port matches.</p>';
+}
+function openPorts(on) {
+  const p = $("ports"); p.hidden = !on; $("portBtn").setAttribute("aria-expanded", on);
+  if (on) { $("pq").value = ""; renderPorts(""); $("pq").focus(); }
 }
 let wgen = 0;
 const wxIcon = (c, day) => c === 0 ? (day ? "☀️" : "🌙") : c <= 2 ? "🌤️" : c === 3 ? "☁️" : c <= 48 ? "🌫️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "🌨️" : c <= 82 ? "🌧️" : c <= 86 ? "🌨️" : "⛈️";
@@ -565,7 +737,7 @@ async function loadWeather() {
 function render3d(now) {
   const items = [];
   for (const s of ships.values()) {
-    if (!s.marker || !s.disp) continue;
+    if (!s.marker || !s.disp || s.gone) continue;
     const p = map.latLngToContainerPoint(s.disp);
     items.push({ id: s.mmsi, x: p.x, y: p.y, L: sizeOf(s)[1] * curK * 1.1, yaw: s.rot, cat: s.cat, color: CAT[s.cat].color, seed: s.mmsi % 97, sog: s.sog || 0 });
   }
@@ -580,45 +752,125 @@ function size3d() { if (window.Ships3D && Ships3D.ready) { const z = map.getSize
 
 /* ---------- events ---------- */
 $("harbour").onchange = e => pick(e.target.value);
+$("portBtn").onclick = () => openPorts($("ports").hidden);
+$("pq").oninput = e => renderPorts(e.target.value);
+$("plist").onclick = e => { const b = e.target.closest("[data-id]"); if (b) { openPorts(false); pick(b.dataset.id); } };
+document.addEventListener("pointerdown", e => { if (!$("ports").hidden && !e.target.closest("#ports,#portBtn")) openPorts(false); });
+$("shareBtn").onclick = shareLink;
+$("replayBtn").onclick = () => replay ? exitReplay() : enterReplay();
+$("tourBtn").onclick = () => tour ? stopTour() : startTour();
+$("helpBtn").onclick = () => showHelp(true);
+$("rpPlay").onclick = () => { if (replay) replay.playing = !replay.playing; };
+$("rpLive").onclick = () => exitReplay();
+$("rpSpeed").onchange = e => { if (replay) replay.speed = +e.target.value; };
+$("rpSlide").oninput = e => { if (replay) replay.t = rec[0].t + (+e.target.value) / 1000 * (Date.now() - rec[0].t); };
+function showHelp(on) { $("help").hidden = !on; if (!on) store.set("hs-seen", "1"); }
+document.querySelectorAll("[data-helpclose]").forEach(b => b.onclick = () => showHelp(false));
+function toggleFav(id) { favs.has(id) ? favs.delete(id) : favs.add(id); store.set("hs-favs", JSON.stringify([...favs])); if (!favs.size) onlyFav = false; dirty = true; render(true); }
+function toggleAlert(id) {
+  const s = ships.get(id); if (!s) return;
+  if (alerts.has(id)) { alerts.delete(id); toast("Alert off"); }
+  else {
+    alerts.set(id, { km: alertKm, fired: dist(s.disp || s.pos, [harbour.lat, harbour.lon]) <= alertKm });
+    toast(`🔔 You will be told when ${s.name || "this ship"} is within ${alertKm} km of ${harbour.name}`);
+    try { if ("Notification" in window && Notification.permission === "default") Notification.requestPermission(); } catch (e) { /* unsupported */ }
+  }
+  render(true);
+}
+function checkAlerts() {
+  for (const [id, a] of alerts) {
+    const s = ships.get(id); if (!s || !s.disp) continue;
+    const d = dist(s.disp, [harbour.lat, harbour.lon]);
+    if (d <= a.km && !a.fired) {
+      a.fired = true; const msg = `${s.name || "Vessel " + id} is within ${a.km} km of ${harbour.name}`; toast("🔔 " + msg, 6500);
+      try { if ("Notification" in window && Notification.permission === "granted") new Notification("Harbour Ships", { body: msg }); } catch (e) { /* ignore */ }
+    } else if (d > a.km * 1.15) a.fired = false;
+  }
+}
+/* mobile bottom sheet: drag to snap between small, half and full */
+function setSnap(n) { $("panel").dataset.snap = n; }
+(() => {
+  const panel = $("panel"); let d = null;
+  const down = e => { if (innerWidth > 820 || e.target.closest("button:not(#handle),input,select,[data-cat]")) return; d = { y: e.clientY, h: panel.offsetHeight, moved: false, t: Date.now() }; e.currentTarget.setPointerCapture && e.currentTarget.setPointerCapture(e.pointerId); };
+  const move = e => { if (!d) return; const dy = d.y - e.clientY; if (Math.abs(dy) > 4) d.moved = true; if (!d.moved) return; panel.classList.add("drag"); panel.style.height = clamp(d.h + dy, 96, innerHeight - 150) + "px"; };
+  const up = e => {
+    if (!d) return; const o = d; d = null; panel.classList.remove("drag");
+    const h = panel.offsetHeight, dy = o.y - e.clientY; panel.style.height = "";
+    if (!o.moved) { if (e.currentTarget === $("handle")) setSnap(panel.dataset.snap === "min" ? "mid" : "min"); return; }
+    const snaps = { min: 96, mid: innerHeight * .46, full: innerHeight - 150 }, flick = Math.abs(dy) / Math.max(1, Date.now() - o.t) > .6 ? dy * 1.5 : 0;
+    setSnap(Object.keys(snaps).sort((a, b) => Math.abs(snaps[a] - h - flick) - Math.abs(snaps[b] - h - flick))[0]);
+  };
+  [$("handle"), $("stats")].forEach(el => { el.addEventListener("pointerdown", down); el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up); });
+})();
 $("here").onclick = () => {
   const c = map.getCenter();
   setHarbour({ id: "custom", name: "Custom area", lat: +c.lat.toFixed(3), lon: +c.lng.toFixed(3), custom: true }, false);
   $("harbour").value = "custom";
 };
 $("demoBtn").onclick = () => setDemo(!demo);
-$("view3d").onclick = () => set3D(!mode3d);
-$("themeBtn").onclick = () => { themeMode = themeMode === "auto" ? "day" : themeMode === "day" ? "night" : "auto"; applyTheme(true); };
-map.on("dragstart", () => { if (following) { following = null; dirty = true; } });
+$("view3d").onclick = () => { set3D(!mode3d); writeState(); };
+$("themeBtn").onclick = cycleTheme;
+function cycleTheme() { themeMode = themeMode === "auto" ? "day" : themeMode === "day" ? "night" : "auto"; applyTheme(true); writeState(); }
+map.on("dragstart", () => { stopTour(); if (following) { following = null; dirty = true; } });
 map.on("zoomstart", () => $("map").classList.add("zooming"));
 map.on("zoomend", () => $("map").classList.remove("zooming"));
 $("q").oninput = e => { query = e.target.value.trim(); dirty = true; render(true); };
 $("stats").onclick = e => {
+  const f = e.target.closest("[data-flt]");
+  if (f) { if (f.dataset.flt === "moving") onlyMoving = !onlyMoving; else onlyFav = !onlyFav; render(true); return; }
   const b = e.target.closest("[data-cat]"); if (!b) return;
-  filter.has(b.dataset.cat) ? filter.delete(b.dataset.cat) : filter.add(b.dataset.cat); render(true);
+  filter.has(b.dataset.cat) ? filter.delete(b.dataset.cat) : filter.add(b.dataset.cat); writeState(); render(true);
 };
-$("list").onclick = e => { const b = e.target.closest(".card"); if (b) select(+b.dataset.id); };
+$("list").onclick = e => {
+  const fv = e.target.closest("[data-fav]"); if (fv) { toggleFav(+fv.dataset.fav); return; }
+  const b = e.target.closest(".card"); if (b) select(+b.dataset.id);
+};
 $("detail").onclick = e => {
   if (e.target.closest("[data-close]")) select(selected);
+  else if (e.target.closest("[data-fav]")) toggleFav(selected);
+  else if (e.target.closest("[data-alert]")) toggleAlert(selected);
+  else if (e.target.closest("[data-shipshare]")) shareLink();
   else if (e.target.closest("[data-follow]")) { following = following === selected ? null : selected; detail(); }
 };
+$("detail").onchange = e => { const k = e.target.closest("[data-alertkm]"); if (k) { alertKm = +k.value; const a = alerts.get(selected); if (a) a.km = alertKm; } };
 $("notice").onclick = e => { const b = e.target.closest("[data-act]"); if (b) $("notice")._a[+b.dataset.act][1](); };
-$("handle").onclick = () => $("panel").classList.toggle("min");
-document.addEventListener("keydown", e => { if (e.key === "Escape" && selected) select(selected); });
-map.on("click", () => { if (selected) select(selected); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { if (!$("help").hidden) showHelp(false); else if (!$("ports").hidden) openPorts(false); else if (tour) stopTour(); else if (replay) exitReplay(); else if (selected) select(selected); return; }
+  if (e.target.closest("input,select,textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "p") { e.preventDefault(); openPorts(true); } else if (k === "/") { e.preventDefault(); if ($("panel").dataset.snap === "min") setSnap("mid"); $("q").focus(); }
+  else if (k === "3" && !$("view3d").hidden) { set3D(!mode3d); writeState(); } else if (k === "t") cycleTheme();
+  else if (k === "f" && selected) { following = following === selected ? null : selected; detail(); }
+  else if (k === "r") $("replayBtn").click(); else if (k === "g") $("tourBtn").click(); else if (k === "s") shareLink(); else if (k === "?") showHelp(true);
+});
+map.on("click", () => { stopTour(); if (selected) select(selected); });
 
 /* ---------- start ---------- */
 fillSelect(); setScale();
 const gl = !!(window.Ships3D && Ships3D.init($("map")));
 if (!gl) $("view3d").hidden = true;
 map.on("resize", size3d); size3d(); set3D(gl && !params.has("2d"));
-const startId = location.hash.slice(1);
-if (innerWidth <= 820) $("panel").classList.add("min");
-setHarbour(ALL.find(h => h.id === startId) || ALL[0], false);
+const st = parseHash();
+if (innerWidth <= 820) setSnap("min");
+if (st.theme === "day" || st.theme === "night") themeMode = st.theme;
+if (st.type) st.type.split(",").forEach(t => CAT[t] && filter.add(t));
+if (st.ship && +st.ship) pendingShip = +st.ship;
+if (st.view === "2d") set3D(false);
+{
+  let h = ALL.find(x => x.id === st.port);
+  const c = (st.c || "").split(",").map(Number);
+  if (!h && c.length === 2 && c.every(Number.isFinite) && Math.abs(c[0]) <= 90 && Math.abs(c[1]) <= 180) h = { id: "custom", name: "Custom area", lat: c[0], lon: c[1], custom: true };
+  setHarbour(h || ALL[0], false);
+}
+started = true; writeState();
+if (!store.get("hs-seen") && !params.has("nohelp")) setTimeout(() => showHelp(true), 1400);
 if (new URLSearchParams(location.search).has("demo")) setDemo(true);
 let tick = 0;
 setInterval(() => {
   const now = Date.now();
   if (!(++tick % 5)) applyTheme();
+  if (!(tick % 30) || tick === 3) { const n = [...ships.values()].filter(s => s.pos).length; if (n) { countHist.push({ t: now, n }); if (countHist.length > 360) countHist.shift(); } }
+  checkAlerts();
   if (!(tick % 900)) loadWeather();
   for (const [id, s] of ships) if (!demo && s.seen && now - s.seen > 30 * 60000) { s.marker && s.marker.remove(); s.trailLine && s.trailLine.remove(); ships.delete(id); dirty = true; }
   dirty = true; render();
