@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Harbour Ships">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div id="app">
@@ -44,6 +44,9 @@
     <p id="sub" class="subline">Live vessels near the port</p>
     <button id="here" class="tool" title="Watch the area at the centre of the map"><b>📍 Watch this area</b><small>Use the middle of the map as the port</small></button>
     <button id="demoBtn" class="tool" aria-pressed="false" title="Show sample ships"><b>🚢 Demo ships</b><small>Sample ships, handy when a port has no live traffic</small></button>
+    <button id="fxBtn" class="tool" data-keep aria-pressed="true" title="Wakes, smoke, gulls, weather and cloud shadows"><b>✨ Effects</b><small>Wakes, smoke, gulls, rain, fog, cloud shadows</small></button>
+    <button id="radarBtn" class="tool" data-keep aria-pressed="true" title="Radar sweep at night"><b>📡 Radar sweep</b><small>Shows around the port after dark</small></button>
+    <button id="soundBtn" class="tool" data-keep aria-pressed="false" title="Ship horn when you select a ship"><b>🔊 Ship horn</b><small>A short horn when you tap a ship</small></button>
   </div>
 
   <div id="ports" class="glass pop" hidden role="dialog" aria-label="Choose a harbour">
@@ -80,6 +83,7 @@
     <footer>AIS via <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters</a> · Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, <a href="https://www.openseamap.org" target="_blank" rel="noopener">OpenSeaMap</a>, weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. Not for navigation.</footer>
   </aside>
 
+  <div id="sweep" aria-hidden="true"></div>
   <div id="tint"><i class="t-night"></i><i class="t-dusk"></i><i class="t-day"></i></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <div id="help" class="glass help" hidden role="dialog" aria-label="How to use Harbour Ships">
@@ -99,8 +103,9 @@
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="ships3d.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="ships3d.js?v=6"></script>
+<script src="fx.js?v=6"></script>
+<script src="app.js?v=6"></script>
 <script>if("serviceWorker"in navigator&&/^https?:$/.test(location.protocol))addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));</script>
 </body>
 </html>

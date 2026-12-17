@@ -214,7 +214,7 @@ function render(items, t, sea) {
     m.roll.rotation.x = Math.sin(t * 1.05 + m.ph * 1.7) * .025 * amp;
     m.roll.position.y = Math.sin(t * 1.7 + m.ph) * .005 * amp;
     const moving = it.sog > .5, len = .4 + clamp((it.sog || 0) / 16, 0, 1) * 1.6;
-    m.wake.visible = moving;
+    m.wake.visible = false; // wakes are drawn by the effects layer (fx.js)
     if (moving) { m.wake.scale.y = len; m.wake.position.z = .5 + len / 2; m.wake.material.opacity = .55 + .2 * Math.sin(t * 2.2 + m.ph); }
   }
   for (const [id, m] of models) if (m.last !== frameNo) { m.outer.visible = false; if (frameNo - m.last > 1800) { dispose(m); models.delete(id); } }

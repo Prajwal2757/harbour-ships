@@ -287,6 +287,18 @@ map.on("zoom zoomend", setScale);
 /* ---------- state ---------- */
 let harbour = ALL[0], area = null, portMark = null;
 let ships = new Map(), selected = null, demo = false, filter = new Set(), query = "";
+const fx = window.FX || { init() { return false; }, resize() {}, frame() {}, ripple() {}, horn() {}, reset() {}, clear() {}, cfg: {}, setCfg() {} };
+const WX_OVERRIDE = { rain: { kind: "rain", power: .8, code: 63 }, storm: { kind: "storm", power: 1, code: 95 }, fog: { kind: "fog", power: 1, code: 45 }, snow: { kind: "snow", power: .7, code: 73 }, clear: { kind: "clear", power: 0, code: 0 } };
+function wxFromCode(code) { // Open-Meteo weather codes: what to draw over the map
+  if (code === 45 || code === 48) return { kind: "fog", power: 1 };
+  if (code >= 95) return { kind: "storm", power: 1 };
+  if (code >= 71 && code <= 77 || code === 85 || code === 86) return { kind: "snow", power: code === 75 || code === 86 ? .8 : code === 73 || code === 85 ? .5 : .3 };
+  if (code >= 51 && code <= 57) return { kind: "rain", power: .35 };
+  if (code >= 61 && code <= 67 || code >= 80 && code <= 82) return { kind: "rain", power: code === 65 || code === 82 ? 1 : code === 63 || code === 81 ? .7 : code === 66 || code === 67 ? .8 : .5 };
+  return { kind: "clear", power: 0 };
+}
+let WXS = { kind: "clear", power: 0, code: 0, cloud: +(params.get("cloud") || 35) };
+if (WX_OVERRIDE[params.get("wx")]) Object.assign(WXS, WX_OVERRIDE[params.get("wx")]);
 let themeMode = "auto", mode3d = false, following = null, started = false, pendingShip = null;
 let onlyMoving = false, onlyFav = false, alertKm = 10, tour = null, tourI = 0, tourFollow = null;
 const alerts = new Map(), countHist = [];
@@ -342,7 +354,8 @@ async function shareLink() {
 function apply(e) {
   if (!e || !e.mmsi) return;
   let s = ships.get(e.mmsi);
-  if (!s) { s = { mmsi: e.mmsi, cat: "other", trail: [], rot: 0 }; ships.set(e.mmsi, s); }
+  let isNew = false;
+  if (!s) { s = { mmsi: e.mmsi, cat: "other", trail: [], rot: 0 }; ships.set(e.mmsi, s); isNew = true; }
   const m = e.message || {}, A = m.ReportA || {}, B = m.ReportB || {};
   const name = clean(m.Name || A.Name); if (name) s.name = name;
   const type = m.Type || B.ShipType; if (type) { s.type = type; s.cat = catOf(type); }
@@ -368,7 +381,8 @@ function apply(e) {
     }
   }
   if (s.pos) upsert(s);
-  if (pendingShip && pendingShip === s.mmsi && s.pos) { pendingShip = null; select(s.mmsi); }
+  if (isNew && s.pos) fx.ripple(s.mmsi, "new", Math.random() * 1.6);
+  if (pendingShip && pendingShip === s.mmsi && s.pos) { pendingShip = null; select(s.mmsi, true); }
   dirty = true;
 }
 function upsert(s) {
@@ -423,7 +437,7 @@ function frame() {
     else following = null;
   }
   if (now - lastWave > 50 && (!still || !lastWave)) { drawWaves(now / 1000, lastWave ? Math.min((now - lastWave) / 1000, .2) : 0); lastWave = now; }
-  if (mode3d) render3d(now);
+  runFrameFx(now, dt);
   requestAnimationFrame(frame);
 }
 
@@ -470,7 +484,7 @@ function tourStep() {
   const list = [...ships.values()].filter(s => s.marker && s.pos && !s.gone);
   if (!list.length) { stopTour(); toast("No ships to tour yet"); return; }
   const moving = list.filter(s => (s.sog || 0) > .5), pool = moving.length ? moving : list, s = pool[tourI++ % pool.length];
-  if (selected !== s.mmsi) select(s.mmsi);
+  if (selected !== s.mmsi) select(s.mmsi, true);
   following = null; clearTimeout(tourFollow);
   tourFollow = setTimeout(() => { if (tour && selected === s.mmsi) { following = s.mmsi; dirty = true; } }, 1300);
 }
@@ -629,14 +643,14 @@ async function fetchTrack(s) { // earlier GPS positions from the feed's history,
     const step = Math.ceil(ok.length / 400); s.track = ok.filter((_, i) => i % step === 0);
   } catch (e) { /* no history available */ }
 }
-function select(id) {
+function select(id, quiet) {
   selected = id === selected ? null : id;
   if (following !== selected) following = null;
   for (const s of ships.values()) s.marker && s.marker.getElement() && s.marker.getElement().classList.toggle("sel", s.mmsi === selected);
   $("detail").innerHTML = ""; dirty = true;
   const s = ships.get(selected);
   if (!s) { routeLayer.clearLayers(); R = null; } else { fetchTrack(s); drawRoute(s); }
-  if (s) { map.flyTo(s.disp || s.pos, Math.max(map.getZoom(), 12), { duration: .9 }); if (innerWidth <= 820 && $("panel").dataset.snap === "min") setSnap("mid"); }
+  if (s) { fx.ripple(s.mmsi, "select"); if (!quiet) fx.horn(); map.flyTo(s.disp || s.pos, Math.max(map.getZoom(), 12), { duration: .9 }); if (innerWidth <= 820 && $("panel").dataset.snap === "min") setSnap("mid"); }
   writeState(); render(true);
 }
 
@@ -727,6 +741,7 @@ function applyTheme(force) {
   const ms = nowT(), sun = sunPos(harbour.lat, harbour.lon, ms);
   const auto = sun.alt > 6 ? "day" : sun.alt > -6 ? "dusk" : "night";
   const t = themeMode === "auto" ? auto : themeMode;
+  if (t !== theme && !force && started) sweepTheme(t);
   if (t !== theme || force) { theme = t; document.documentElement.dataset.theme = t; WAVE_GOAL = WAVE_PALETTE[t]; }
   const light = t === "night" ? { alt: 38, az: 300 } : { alt: Math.max(sun.alt, t === "dusk" ? 10 : 25), az: sun.az };
   if (window.Ships3D && Ships3D.ready) Ships3D.setLighting(light.alt, light.az, t);
@@ -778,15 +793,17 @@ function openPorts(on) {
 let wgen = 0;
 const wxIcon = (c, day) => c === 0 ? (day ? "☀️" : "🌙") : c <= 2 ? "🌤️" : c === 3 ? "☁️" : c <= 48 ? "🌫️" : c <= 57 ? "🌦️" : c <= 67 ? "🌧️" : c <= 77 ? "🌨️" : c <= 82 ? "🌧️" : c <= 86 ? "🌨️" : "⛈️";
 async function loadWeather() {
+  WXS = Object.assign({ kind: "clear", power: 0, code: 0, cloud: 35 }, WX_OVERRIDE[params.get("wx")] || {}); if (params.get("cloud")) WXS.cloud = +params.get("cloud");
   const my = ++wgen, q = `latitude=${harbour.lat}&longitude=${harbour.lon}`;
   $("wx").hidden = true;
   try {
     const [w, m] = await Promise.all([
-      fetch(`https://api.open-meteo.com/v1/forecast?${q}&current=temperature_2m,wind_speed_10m,wind_direction_10m,weather_code,is_day&wind_speed_unit=kn`).then(r => r.ok ? r.json() : null),
+      fetch(`https://api.open-meteo.com/v1/forecast?${q}&current=temperature_2m,wind_speed_10m,wind_direction_10m,weather_code,is_day,cloud_cover&wind_speed_unit=kn`).then(r => r.ok ? r.json() : null),
       fetch(`https://marine-api.open-meteo.com/v1/marine?${q}&current=wave_height`).then(r => r.ok ? r.json() : null).catch(() => null)]);
     if (my !== wgen || !w || !w.current) return;
     const c = w.current, kn = c.wind_speed_10m, dir = c.wind_direction_10m, wave = m && m.current ? m.current.wave_height : null;
     const brg = rad((dir + 180) % 360), sp = 2 + kn * .7; // waves travel downwind
+    WXS = Object.assign({ cloud: c.cloud_cover != null ? c.cloud_cover : 35, code: c.weather_code, kn }, wxFromCode(c.weather_code), WX_OVERRIDE[params.get("wx")] || {}); if (params.get("cloud")) WXS.cloud = +params.get("cloud");
     SEA.vx = Math.sin(brg) * sp; SEA.vy = -Math.cos(brg) * sp; SEA.sp = sp; buildWaves(); SEA.k = clamp(.7 + (wave != null ? wave : kn / 14) * .45, .7, 1.7);
     $("wx").innerHTML = `<span>${wxIcon(c.weather_code, c.is_day)} ${Math.round(c.temperature_2m)}°C</span><span>💨 ${Math.round(kn)} kn ${["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(dir / 45) % 8]}</span>` +
       (wave != null ? `<span>🌊 ${wave.toFixed(1)} m</span>` : "");
@@ -795,21 +812,29 @@ async function loadWeather() {
 }
 
 /* ---------- 3D ships ---------- */
-function render3d(now) {
-  const items = [];
+function shipItems() { // ships in screen space, for the 3D layer and the effects layer
+  const out = [], sz = map.getSize();
   for (const s of ships.values()) {
     if (!s.marker || !s.disp || s.gone) continue;
     const p = map.latLngToContainerPoint(s.disp);
-    items.push({ id: s.mmsi, x: p.x, y: p.y, L: sizeOf(s)[1] * curK * 1.1, yaw: s.rot, cat: s.cat, color: CAT[s.cat].color, seed: s.mmsi % 97, sog: s.sog || 0 });
+    if (p.x < -90 || p.y < -90 || p.x > sz.x + 90 || p.y > sz.y + 90) continue;
+    out.push({ id: s.mmsi, x: p.x, y: p.y, L: sizeOf(s)[1] * curK * (mode3d ? 1.1 : 1), yaw: s.rot, cat: s.cat, color: CAT[s.cat].color, seed: s.mmsi % 97, sog: s.sog || 0 });
   }
-  Ships3D.render(items, now / 1000, SEA.k);
+  return out;
+}
+function runFrameFx(now, dt) {
+  const items = shipItems();
+  if (mode3d) Ships3D.render(items, now / 1000, SEA.k);
+  const sp = Math.hypot(SEA.vx, SEA.vy) || 1, z = map.getSize(), pane = L.DomUtil.getPosition(map.getPane("mapPane")) || { x: 0, y: 0 };
+  fx.frame({ t: now / 1000, dt, items, theme, zoom: map.getZoom(), k: curK, pane, port: map.latLngToContainerPoint([harbour.lat, harbour.lon]),
+    wind: { x: SEA.vx / sp, y: SEA.vy / sp, kn: WXS.kn != null ? WXS.kn : 8 }, light: { x: SUNGOAL.x, y: SUNGOAL.y }, wx: WXS });
 }
 function set3D(on) {
   const ok = !!(window.Ships3D && Ships3D.ready); mode3d = !!on && ok;
   $("map").classList.toggle("mode3d", mode3d); if (ok) Ships3D.setEnabled(mode3d);
   $("view3d").setAttribute("aria-pressed", mode3d);
 }
-function size3d() { if (window.Ships3D && Ships3D.ready) { const z = map.getSize(); Ships3D.resize(z.x, z.y); } }
+function size3d() { const z = map.getSize(); fx.resize(z.x, z.y); if (window.Ships3D && Ships3D.ready) Ships3D.resize(z.x, z.y); }
 
 /* ---------- events ---------- */
 $("harbour").onchange = e => pick(e.target.value);
@@ -818,7 +843,11 @@ $("pq").oninput = e => renderPorts(e.target.value);
 $("plist").onclick = e => { const b = e.target.closest("[data-id]"); if (b) { openPorts(false); pick(b.dataset.id); } };
 $("infoBtn").onclick = () => togglePop("infoPop", "infoBtn");
 $("toolsBtn").onclick = () => togglePop("toolsPop", "toolsBtn");
-$("toolsPop").addEventListener("click", e => { if (e.target.closest("button")) setTimeout(() => closePops(), 200); });
+$("toolsPop").addEventListener("click", e => { if (e.target.closest("button:not([data-keep])")) setTimeout(() => closePops(), 200); });
+const fxToggles = { fxBtn: "effects", radarBtn: "radar", soundBtn: "sound" };
+function syncFxButtons() { for (const [id, k] of Object.entries(fxToggles)) $(id).setAttribute("aria-pressed", !!fx.cfg[k]); }
+for (const [id, k] of Object.entries(fxToggles)) $(id).onclick = () => { fx.setCfg({ [k]: !fx.cfg[k] }); if (k === "sound" && fx.cfg.sound) fx.horn(); if (k === "effects" && !fx.cfg.effects) fx.clear(); syncFxButtons(); };
+syncFxButtons();
 document.addEventListener("pointerdown", e => { if (POPS.some(([p]) => !$(p).hidden) && !e.target.closest(".pop,.controls")) closePops(); });
 new MutationObserver(() => { $("infoBtn").dataset.state = ["live", "off", "demo"].find(k => $("pill").classList.contains(k)) || "connecting"; }).observe($("pill"), { attributes: true, attributeFilter: ["class"] });
 $("shareBtn").onclick = shareLink;
@@ -875,10 +904,15 @@ $("here").onclick = () => {
 $("demoBtn").onclick = () => setDemo(!demo);
 $("view3d").onclick = () => { set3D(!mode3d); writeState(); };
 $("themeBtn").onclick = cycleTheme;
-function cycleTheme() { themeMode = themeMode === "auto" ? "day" : themeMode === "day" ? "night" : "auto"; applyTheme(true); writeState(); }
+function cycleTheme() { const was = theme; themeMode = themeMode === "auto" ? "day" : themeMode === "day" ? "night" : "auto"; applyTheme(true); if (theme !== was) sweepTheme(theme); writeState(); }
+function sweepTheme(t) { // a wash of light sweeps across the map when the light changes
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const el = $("sweep"); el.style.setProperty("--sw", { day: "rgba(255,214,120,.5)", dusk: "rgba(255,120,150,.45)", night: "rgba(40,70,170,.5)" }[t]);
+  el.classList.remove("go"); void el.offsetWidth; el.classList.add("go");
+}
 map.on("dragstart", () => { stopTour(); if (following) { following = null; dirty = true; } });
 map.on("zoomstart", () => $("map").classList.add("zooming"));
-map.on("zoomend", () => $("map").classList.remove("zooming"));
+map.on("zoomend", () => { $("map").classList.remove("zooming"); fx.reset(); });
 $("q").oninput = e => { query = e.target.value.trim(); dirty = true; render(true); };
 $("stats").onclick = e => {
   const f = e.target.closest("[data-flt]");
@@ -913,6 +947,7 @@ map.on("click", () => { stopTour(); if (selected) select(selected); });
 /* ---------- start ---------- */
 fillSelect(); setScale();
 const gl = !!(window.Ships3D && Ships3D.init($("map")));
+fx.init($("map"));
 if (!gl) $("view3d").hidden = true;
 map.on("resize", size3d); size3d(); set3D(gl && !params.has("2d"));
 const st = parseHash();

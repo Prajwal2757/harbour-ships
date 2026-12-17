@@ -249,3 +249,12 @@ kbd{display:inline-block;min-width:20px;text-align:center;padding:1px 6px;border
   .fabs{top:76px}
   .sky{display:flex}
 }
+
+/* ---- effects layer ---- */
+.fxc{position:absolute;left:0;top:0;pointer-events:none;transition:opacity .3s}
+.zooming .fxc{opacity:0}
+#sweep{position:absolute;inset:0;z-index:890;pointer-events:none;opacity:0;--sw:rgba(255,214,120,.5);background:linear-gradient(100deg,transparent 30%,var(--sw) 50%,transparent 70%);background-size:300% 100%;background-position:120% 0}
+#sweep.go{animation:lightsweep 2.6s ease-in-out}
+@keyframes lightsweep{0%{opacity:0;background-position:120% 0}15%{opacity:1}85%{opacity:1}100%{opacity:0;background-position:-20% 0}}
+.tool[data-keep] b:after{content:" · on";font-weight:400;opacity:.0}
+.tool[data-keep][aria-pressed=true] b:after{opacity:.75}
