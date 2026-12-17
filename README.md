@@ -1,6 +1,6 @@
 # Harbour Ships
 
-A live, animated map of ships near a harbour. Pick a port, tap a ship, and see its name, type, flag, destination, speed, heading and size. Inspired by [Tiny BLR](https://tiny-blr.notacp.workers.dev/), a live model of Bengaluru airport.
+A live, animated map of ships near a harbour. Pick a port, tap a ship, and see its name, type, flag, destination, speed, heading and size.
 
 - Ship icons by type (tanker, cargo with containers, passenger, fishing, tug, pleasure craft), sized by real length and turned to their heading
 - Smooth movement between reports, wakes and trails
